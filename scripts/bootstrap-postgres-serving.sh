@@ -2,6 +2,12 @@
 # Makes sure the BI database "serving" and its owner role "serving" exist (modbus ADR-022, S1), with the password from
 # the vault. The gold_daily task "serve" fills it (one copy of each gold release, views that follow LATEST_STABLE).
 # The Secret airflow/serving-db comes from the External Secrets Operator. Idempotent; nothing is printed.
+#
+# Quality dashboard (modbus ADR-023): also the schemas "gold" (views of the stable release) and "quality" (G2/G3
+# results and the measured latency), owned by serving, and the read-only role grafana_serving, with the same rules as
+# grafana_live: only USAGE/SELECT on those two schemas (never on "serving", where the copies live), statement_timeout
+# 10s, at most 5 connections. And every database is closed to PUBLIC: a role connects only to its own database, plus
+# the explicit grants below (before, any role could connect to any database; the review of ADR-023 found it).
 set -euo pipefail
 # shellcheck source=scripts/lib.sh
 . "$(dirname "$0")/lib.sh"
@@ -10,4 +16,33 @@ show_target
 
 wait_secret airflow serving-db
 secret_value airflow serving-db SERVING_DATABASE_URL | url_password | ensure_pg_role serving serving
-echo "database and user serving ready"
+
+wait_secret monitoring grafana-serving
+secret_value monitoring grafana-serving GRAFANA_SERVING_PASSWORD | {
+  IFS= read -r pw || true
+  printf '%s\n' "$pw"
+  cat <<'SQL'
+SELECT format('CREATE ROLE grafana_serving LOGIN PASSWORD %L', :'pw') WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'grafana_serving') \gexec
+SELECT format('ALTER ROLE grafana_serving PASSWORD %L', :'pw') \gexec
+ALTER ROLE grafana_serving SET statement_timeout = '10s';
+ALTER ROLE grafana_serving CONNECTION LIMIT 5;
+-- every database closed to PUBLIC (the owner keeps its rights); the readers get CONNECT by name
+SELECT format('REVOKE CONNECT, TEMPORARY ON DATABASE %I FROM PUBLIC', datname) FROM pg_database
+ WHERE datname IN ('airflow', 'ingest', 'lakefs', 'openmetadata', 'postgres', 'serving') \gexec
+GRANT CONNECT ON DATABASE serving TO grafana_serving;
+SELECT 'GRANT CONNECT ON DATABASE ingest TO grafana_live'
+ WHERE EXISTS (SELECT FROM pg_roles WHERE rolname = 'grafana_live') AND EXISTS (SELECT FROM pg_database WHERE datname = 'ingest') \gexec
+\connect serving
+CREATE SCHEMA IF NOT EXISTS gold AUTHORIZATION serving;
+CREATE SCHEMA IF NOT EXISTS quality AUTHORIZATION serving;
+-- each run of tests/phase7/run.sh (modbus) adds a row here through `kubectl exec ... psql -U postgres`; Grafana only reads
+CREATE TABLE IF NOT EXISTS quality.latency_runs (
+    measured_at TIMESTAMPTZ NOT NULL DEFAULT now(), env TEXT NOT NULL, via TEXT NOT NULL, runs INTEGER NOT NULL,
+    median_s DOUBLE PRECISION, p95_s DOUBLE PRECISION, max_s DOUBLE PRECISION, screen_p95_s DOUBLE PRECISION);
+ALTER TABLE quality.latency_runs OWNER TO serving;
+GRANT USAGE ON SCHEMA gold, quality TO grafana_serving;
+GRANT SELECT ON ALL TABLES IN SCHEMA gold, quality TO grafana_serving;
+ALTER DEFAULT PRIVILEGES FOR ROLE serving IN SCHEMA gold, quality GRANT SELECT ON TABLES TO grafana_serving;
+SQL
+} | kubectl -n data exec -i postgres-0 -- sh -c 'read PW; psql -v ON_ERROR_STOP=1 -q -U postgres -d postgres -v pw="$PW" -f -'
+echo "database and user serving ready (with the schemas gold and quality and the grafana_serving reader)"

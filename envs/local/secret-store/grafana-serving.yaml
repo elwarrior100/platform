@@ -1,0 +1,15 @@
+# Password of the read-only PostgreSQL role grafana_serving (modbus ADR-023: Grafana reads the gold views and the
+# quality results in the database serving), from the vault
+# (scripts/vault-new-password.sh monitoring-grafana-serving-local grafana_serving). Grafana gets it as an environment
+# variable and its datasource file refers to it; scripts/bootstrap-postgres-serving.sh sets it on the role.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: grafana-serving
+  namespace: monitoring
+spec:
+  refreshInterval: 1h
+  secretStoreRef: {kind: ClusterSecretStore, name: oci-vault}
+  target: {name: grafana-serving, creationPolicy: Orphan, deletionPolicy: Retain}
+  data:
+    - {secretKey: GRAFANA_SERVING_PASSWORD, remoteRef: {key: monitoring-grafana-serving-local, property: password}}

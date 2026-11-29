@@ -57,6 +57,8 @@ grafana:
   envFromSecrets:
     - name: grafana-live
       optional: true
+    - name: grafana-serving        # modbus ADR-023: the gold views and the quality results
+      optional: true
   additionalDataSources:
     - name: Live (TimescaleDB)
       uid: live-timescale
@@ -66,6 +68,14 @@ grafana:
       editable: false
       jsonData: {database: ingest, sslmode: disable, postgresVersion: 1700, timescaledb: true, maxOpenConns: 3, maxIdleConns: 1}
       secureJsonData: {password: $GRAFANA_LIVE_PASSWORD}
+    - name: Gold e qualidade (serving)
+      uid: serving-pg
+      type: grafana-postgresql-datasource
+      url: postgres.data.svc.cluster.local:5432
+      user: grafana_serving       # only the schemas gold and quality (scripts/bootstrap-postgres-serving.sh)
+      editable: false
+      jsonData: {database: serving, sslmode: disable, postgresVersion: 1700, maxOpenConns: 2, maxIdleConns: 1}
+      secureJsonData: {password: $GRAFANA_SERVING_PASSWORD}
 prometheus:
   prometheusSpec:
     scrapeInterval: 60s
