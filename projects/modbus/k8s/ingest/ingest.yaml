@@ -17,7 +17,7 @@ spec:
     spec:
       containers:
         - name: collector
-          image: ghcr.io/elwarrior100/modbus-ingest:1ac700cd249f5d7cb611a79f42ca26ab4efa895d
+          image: ghcr.io/elwarrior100/modbus-ingest:b43ef2b57875487ffd961037ee6befeaca2ac9d3
           imagePullPolicy: IfNotPresent
           args: ["collect"]
           env:
@@ -45,7 +45,7 @@ spec:
     spec:
       containers:
         - name: writer
-          image: ghcr.io/elwarrior100/modbus-ingest:1ac700cd249f5d7cb611a79f42ca26ab4efa895d
+          image: ghcr.io/elwarrior100/modbus-ingest:b43ef2b57875487ffd961037ee6befeaca2ac9d3
           imagePullPolicy: IfNotPresent
           args: ["write"]
           env:
