@@ -11,11 +11,13 @@ COPY requirements.txt /tmp/requirements.txt
 # - Debian: the fixed brotli and perl of bookworm; the kernel headers (linux-libc-dev, and libc6-dev that needs them)
 #   removed: they only serve to compile C, and every package here comes as a built wheel;
 # - Python: the fixed Pillow, PyJWT, brotli and certifi, with the driver (requirements.txt);
-# - uv removed after use: it is only a build tool here, and its copy carries a CRITICAL finding of its own.
+# - uv uninstalled after use: it is a pip package of the system Python (deleting only its binary left its metadata,
+#   which Trivy still reports); it is only a build tool here, and its copy carries a CRITICAL finding of its own.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends --only-upgrade libbrotli1 perl-base \
  && apt-get purge -y --auto-remove libc6-dev linux-libc-dev \
  && rm -rf /var/lib/apt/lists/* \
  && uv pip install --python /app/.venv/bin/python --no-cache --require-hashes -r /tmp/requirements.txt \
- && rm -f /tmp/requirements.txt /usr/local/bin/uv /usr/local/bin/uvx
+ && /usr/local/bin/pip uninstall -y -q uv \
+ && rm -f /tmp/requirements.txt
 USER superset
