@@ -199,6 +199,36 @@ resource "oci_monitoring_alarm" "disk_high" {
   repeat_notification_duration = "PT24H"
 }
 
+# Memory against what pods may use (node-health posts the 30-min peak of the working set as % of allocatable, and swap
+# in MiB). ADR-022 7.4 / modbus ADR-026: the BI profile stays on only while the peak stays under 90% and swap under 1 GiB.
+resource "oci_monitoring_alarm" "memory_ws_high" {
+  compartment_id               = var.compartment_id
+  metric_compartment_id        = var.compartment_id
+  display_name                 = "platform: memory working set above 90% of allocatable"
+  namespace                    = "platform_node"
+  query                        = "node_mem_ws_pct[30m].max() > 90"
+  severity                     = "WARNING"
+  pending_duration             = "PT5M"
+  is_enabled                   = true
+  destinations                 = [oci_ons_notification_topic.alerts.id]
+  body                         = "The node used more than 90% of its allocatable memory (10.6 GiB) in the last 30 min; the kubelet evicts pods below 600 Mi free. Check: kubectl top pods -A --sort-by=memory; the time of the peak in OCI Metrics Explorer (platform_node/node_mem_ws_pct). Plan B (ADR-026): Superset on demand."
+  repeat_notification_duration = "PT24H"
+}
+
+resource "oci_monitoring_alarm" "swap_high" {
+  compartment_id               = var.compartment_id
+  metric_compartment_id        = var.compartment_id
+  display_name                 = "platform: swap above 1 GiB"
+  namespace                    = "platform_node"
+  query                        = "node_swap_used_mib[30m].max() > 1024"
+  severity                     = "WARNING"
+  pending_duration             = "PT5M"
+  is_enabled                   = true
+  destinations                 = [oci_ons_notification_topic.alerts.id]
+  body                         = "The VM swapped more than 1 GiB in the last 30 min: memory is short and everything slows down. Check: kubectl top pods -A --sort-by=memory; free -m on the VM."
+  repeat_notification_duration = "PT24H"
+}
+
 resource "oci_monitoring_alarm" "disk_check_missing" {
   compartment_id               = var.compartment_id
   metric_compartment_id        = var.compartment_id

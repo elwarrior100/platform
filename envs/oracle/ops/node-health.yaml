@@ -1,6 +1,10 @@
 # Disk watch for the VM (OCI does not measure the filesystem of an instance). Every 30 minutes: ask Prometheus (its
 # node-exporter sees the host disk) how full "/" is, and post node_disk_used_pct to OCI Monitoring. OCI alarms: above
-# 80%, or no value for 3 hours (terraform/oracle/alarms.tf). Memory is already watched by OCI (MemoryUtilization).
+# 80%, or no value for 3 hours (terraform/oracle/alarms.tf). Memory: OCI's MemoryUtilization is over the whole 12 GB
+# and averaged; the kubelet evicts by the working set against what pods may use (allocatable, 10.6 GiB). So it also
+# posts node_mem_ws_pct, the highest working set of the last 30 min as % of allocatable, and node_swap_used_mib (modbus
+# ADR-026 step 2, ADR-022 7.4: the alarms are 90% and 1 GiB). Working set = MemTotal - MemAvailable from node-exporter
+# (the kubelet's own root-cgroup figure is not in Prometheus; on 01-12 it read ~230 Mi higher, ~2 points).
 # It also posts prometheus_alerts_firing: how many Prometheus alert rules (warning/critical) are firing, since there is
 # no Alertmanager; an OCI alarm emails when it is above 0 (the job log lists which).
 # It may reach Prometheus and OCI only (its own NetworkPolicy in networkpolicy.yaml).
@@ -53,18 +57,25 @@ spec:
                             and a["labels"].get("severity") in ("warning", "critical") and a["labels"]["alertname"] not in ignore]
                   for l in firing:
                       print("firing:", l["alertname"], l.get("namespace", ""), l.get("pod", "") or l.get("job_name", ""), file=sys.stderr)
-                  print(pct, len(firing))
+                  def top(q):   # highest 1-minute value over the last 30 min (this job runs every 30 min)
+                      return max(float(x["value"][1]) for x in get("query?" + urllib.parse.urlencode({"query": f"max_over_time(({q})[30m:1m])"}))["result"])
+                  mem = round(top('100 * (node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes) / scalar(kube_node_status_allocatable{resource="memory"})'), 1)
+                  swap = round(top('(node_memory_SwapTotal_bytes - node_memory_SwapFree_bytes) / 2^20'))
+                  print(pct, len(firing), mem, swap)
                   PY
                   )
-                  PCT=${OUT% *}; ALERTS=${OUT#* }
-                  echo "disk / used: $PCT%; Prometheus alerts firing: $ALERTS"
+                  set -- $OUT; PCT=$1; ALERTS=$2; MEM=$3; SWAP=$4
+                  echo "disk / used: $PCT%; Prometheus alerts firing: $ALERTS; memory (30 min peak): $MEM% of allocatable; swap: $SWAP MiB"
                   for _ in 1 2 3 4 5 6; do MD=$(python3 -c 'import json,urllib.request; d=json.load(urllib.request.urlopen(urllib.request.Request("http://169.254.169.254/opc/v2/instance/", headers={"Authorization": "Bearer Oracle"}), timeout=10)); print(d["compartmentId"], d["canonicalRegionName"])' 2>/dev/null) && break; sleep 5; done; [ -n "$MD" ] || { echo "instance metadata unreachable" >&2; exit 1; }   # 6 tries: new pods wait a few s for the network (22-11)
                   COMP=${MD% *}; REGION=${MD#* }
                   oci monitoring metric-data post --endpoint "https://telemetry-ingestion.$REGION.oraclecloud.com" \
                     --metric-data "[{\"namespace\":\"platform_node\",\"compartmentId\":\"$COMP\",\"name\":\"node_disk_used_pct\",\"dimensions\":{\"cluster\":\"oracle\"},\"datapoints\":[{\"timestamp\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\",\"value\":$PCT}]}]" >/dev/null
                   oci monitoring metric-data post --endpoint "https://telemetry-ingestion.$REGION.oraclecloud.com" \
                     --metric-data "[{\"namespace\":\"platform_node\",\"compartmentId\":\"$COMP\",\"name\":\"prometheus_alerts_firing\",\"dimensions\":{\"cluster\":\"oracle\"},\"datapoints\":[{\"timestamp\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\",\"value\":$ALERTS}]}]" >/dev/null
-                  echo "posted node_disk_used_pct=$PCT prometheus_alerts_firing=$ALERTS"
+                  TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+                  oci monitoring metric-data post --endpoint "https://telemetry-ingestion.$REGION.oraclecloud.com" \
+                    --metric-data "[{\"namespace\":\"platform_node\",\"compartmentId\":\"$COMP\",\"name\":\"node_mem_ws_pct\",\"dimensions\":{\"cluster\":\"oracle\"},\"datapoints\":[{\"timestamp\":\"$TS\",\"value\":$MEM}]},{\"namespace\":\"platform_node\",\"compartmentId\":\"$COMP\",\"name\":\"node_swap_used_mib\",\"dimensions\":{\"cluster\":\"oracle\"},\"datapoints\":[{\"timestamp\":\"$TS\",\"value\":$SWAP}]}]" >/dev/null
+                  echo "posted node_disk_used_pct=$PCT prometheus_alerts_firing=$ALERTS node_mem_ws_pct=$MEM node_swap_used_mib=$SWAP"
               volumeMounts: [{name: tmp, mountPath: /tmp}]
               securityContext: {runAsUser: 1000, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}, readOnlyRootFilesystem: true}
               resources: {requests: {cpu: 20m, memory: 64Mi}, limits: {memory: 256Mi}}
