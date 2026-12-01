@@ -1,0 +1,137 @@
+# Superset, the BI dashboards (modbus ADR-026, option S3: our own manifests, the official Helm chart is deprecated).
+# Sized for the 12 GB Oracle node (ADR-026 §6):
+# - one gunicorn worker (gthread, 4 threads): a handful of readers, never concurrent heavy queries;
+# - no Redis, no Celery: query results are not cached (NullCache), and the small state Superset keeps between pages
+#   (dashboard filters, chart drafts) goes to its metadata database (its default metastore cache);
+# - its metadata in the platform Postgres (database superset, role superset), at most 4 connections;
+# - the image is ours (images/superset: the official 6.1.0 plus the PostgreSQL driver), pinned by digest;
+# - database migrations, roles/permissions and the admin user run in an init container before the server, so the
+#   memory peak of `db upgrade`/`init` never adds to the server's (and a new image migrates before it serves);
+# - read-only root filesystem, non-root, no service-account token; egress: DNS and Postgres only (egress-allowlists).
+# Keys: Secret superset (envs/<env>/secret-store/superset.yaml).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: superset-config
+  namespace: superset
+data:
+  superset_config.py: |
+    import os
+    from urllib.parse import quote
+
+    SECRET_KEY = os.environ["SUPERSET_SECRET_KEY"]
+    SQLALCHEMY_DATABASE_URI = ("postgresql+psycopg2://superset:%s@postgres.data.svc.cluster.local:5432/superset"
+                               % quote(os.environ["DATABASE_PASSWORD"], safe=""))
+    SQLALCHEMY_ENGINE_OPTIONS = {"pool_size": 2, "max_overflow": 2, "pool_recycle": 1800, "pool_pre_ping": True}
+
+    # no Redis: nothing is cached; filter state and chart drafts stay in the metadata database (default)
+    CACHE_CONFIG = {"CACHE_TYPE": "NullCache"}
+    DATA_CACHE_CONFIG = {"CACHE_TYPE": "NullCache"}
+    THUMBNAIL_CACHE_CONFIG = {"CACHE_TYPE": "NullCache"}
+
+    ENABLE_PROXY_FIX = True               # behind Traefik (and, on Oracle, Tailscale)
+    SESSION_COOKIE_SECURE = False         # local is plain http://superset.localhost; Tailscale encrypts on Oracle
+    WTF_CSRF_ENABLED = True
+    SQL_MAX_ROW = 100000
+    ROW_LIMIT = 50000
+    SQLLAB_TIMEOUT = 30
+    SUPERSET_WEBSERVER_TIMEOUT = 60
+    FEATURE_FLAGS = {"ALERT_REPORTS": False}   # reports need Celery: off
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: superset
+  namespace: superset
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: superset
+  namespace: superset
+spec:
+  replicas: 1
+  strategy: {type: Recreate}             # one pod at a time: two would double the memory during a rollout
+  selector:
+    matchLabels: {app: superset}
+  template:
+    metadata:
+      labels: {app: superset}
+    spec:
+      serviceAccountName: superset
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
+      initContainers:
+        - name: migrate
+          image: ghcr.io/elwarrior100/superset:459e6209ff5abcaa831c56dd4c70933b29479cfc@sha256:599c18a70b8a565fade3e8678f4a92594bbadb191317112ec70328c029c8928f
+          command: [bash, -ec]
+          args:
+            - |
+              superset db upgrade
+              superset init
+              # the admin user, once (an existing admin is left as it is; change its password in the UI or here)
+              python - <<'PY'
+              import os
+              from superset.app import create_app
+              app = create_app()
+              with app.app_context():
+                  from superset import security_manager as sm
+                  if sm.find_user(username="admin") is None:
+                      sm.add_user("admin", "Admin", "Superset", "admin@superset.local", sm.find_role("Admin"),
+                                  password=os.environ["ADMIN_PASSWORD"])
+                      print("admin user created")
+                  else:
+                      print("admin user already exists")
+              PY
+          envFrom: [{secretRef: {name: superset}}]
+          env:
+            - {name: SUPERSET_HOME, value: /app/superset_home}
+            - {name: HOME, value: /tmp}
+          volumeMounts: &mounts
+            - {name: config, mountPath: /app/pythonpath, readOnly: true}
+            - {name: home, mountPath: /app/superset_home}
+            - {name: tmp, mountPath: /tmp}
+          securityContext: &sc {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: &res
+            requests: {cpu: 20m, memory: 400Mi}
+            limits: {memory: 768Mi}
+      containers:
+        - name: superset
+          image: ghcr.io/elwarrior100/superset:459e6209ff5abcaa831c56dd4c70933b29479cfc@sha256:599c18a70b8a565fade3e8678f4a92594bbadb191317112ec70328c029c8928f
+          command: [/usr/bin/run-server.sh]
+          envFrom: [{secretRef: {name: superset}}]
+          env:
+            - {name: SUPERSET_HOME, value: /app/superset_home}
+            - {name: HOME, value: /tmp}
+            - {name: SERVER_WORKER_AMOUNT, value: "1"}
+            - {name: SERVER_WORKER_CLASS, value: gthread}
+            - {name: SERVER_THREADS_AMOUNT, value: "4"}
+            - {name: GUNICORN_TIMEOUT, value: "60"}
+          ports: [{name: http, containerPort: 8088}]
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 15
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            initialDelaySeconds: 60
+            periodSeconds: 60
+            timeoutSeconds: 10
+            failureThreshold: 3
+          volumeMounts: *mounts
+          securityContext: *sc
+          resources: *res
+      volumes:
+        - {name: config, configMap: {name: superset-config}}
+        - {name: home, emptyDir: {sizeLimit: 256Mi}}
+        - {name: tmp, emptyDir: {sizeLimit: 256Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: superset
+  namespace: superset
+spec:
+  selector: {app: superset}
+  ports: [{name: http, port: 8088, targetPort: http}]

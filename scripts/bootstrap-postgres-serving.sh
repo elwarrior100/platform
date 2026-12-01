@@ -28,7 +28,7 @@ ALTER ROLE grafana_serving SET statement_timeout = '10s';
 ALTER ROLE grafana_serving CONNECTION LIMIT 5;
 -- every database closed to PUBLIC (the owner keeps its rights); the readers get CONNECT by name
 SELECT format('REVOKE CONNECT, TEMPORARY ON DATABASE %I FROM PUBLIC', datname) FROM pg_database
- WHERE datname IN ('airflow', 'ingest', 'lakefs', 'openmetadata', 'postgres', 'serving') \gexec
+ WHERE datname IN ('airflow', 'ingest', 'lakefs', 'openmetadata', 'postgres', 'serving', 'superset') \gexec
 GRANT CONNECT ON DATABASE serving TO grafana_serving;
 SELECT 'GRANT CONNECT ON DATABASE ingest TO grafana_live'
  WHERE EXISTS (SELECT FROM pg_roles WHERE rolname = 'grafana_live') AND EXISTS (SELECT FROM pg_database WHERE datname = 'ingest') \gexec
@@ -46,3 +46,28 @@ ALTER DEFAULT PRIVILEGES FOR ROLE serving IN SCHEMA gold, quality GRANT SELECT O
 SQL
 } | kubectl -n data exec -i postgres-0 -- sh -c 'read PW; psql -v ON_ERROR_STOP=1 -q -U postgres -d postgres -v pw="$PW" -f -'
 echo "database and user serving ready (with the schemas gold and quality and the grafana_serving reader)"
+
+# Superset (modbus ADR-026, S3), only where it is installed (the Secret superset/superset exists): its metadata database
+# "superset" (owner role superset) and the reader superset_reader, which sees ONLY the gold views (never "serving",
+# where the release copies live, nor "quality"): statement_timeout 30s (a dashboard query, not a report), at most 3
+# connections. The database superset is closed to PUBLIC like the others.
+if kubectl -n superset get secret superset >/dev/null 2>&1; then
+  secret_value superset superset DATABASE_PASSWORD | ensure_pg_role superset superset
+  secret_value superset superset READER_PASSWORD | {
+    IFS= read -r pw || true
+    printf '%s\n' "$pw"
+    cat <<'SQL'
+SELECT format('CREATE ROLE superset_reader LOGIN PASSWORD %L', :'pw') WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'superset_reader') \gexec
+SELECT format('ALTER ROLE superset_reader PASSWORD %L', :'pw') \gexec
+ALTER ROLE superset_reader SET statement_timeout = '30s';
+ALTER ROLE superset_reader CONNECTION LIMIT 3;
+REVOKE CONNECT, TEMPORARY ON DATABASE superset FROM PUBLIC;
+GRANT CONNECT ON DATABASE serving TO superset_reader;
+\connect serving
+GRANT USAGE ON SCHEMA gold TO superset_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA gold TO superset_reader;
+ALTER DEFAULT PRIVILEGES FOR ROLE serving IN SCHEMA gold GRANT SELECT ON TABLES TO superset_reader;
+SQL
+  } | kubectl -n data exec -i postgres-0 -- sh -c 'read PW; psql -v ON_ERROR_STOP=1 -q -U postgres -d postgres -v pw="$PW" -f -'
+  echo "database superset and the reader superset_reader (schema gold only) ready"
+fi

@@ -1,0 +1,25 @@
+# Superset, the BI dashboards (modbus ADR-026, option S3): our own manifests and image, no Helm chart (the official
+# chart is deprecated). Its keys come from the vault (envs/<env>/secret-store/superset.yaml).
+# Local only until step 9 of ADR-026 §7 (then it moves to platform/argocd/apps, so a promotion brings it to Oracle).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: superset
+  namespace: argocd
+  labels:
+    platform/git-source: "true"     # reads this repository: each environment sets which branch
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/elwarrior100/platform.git
+    targetRevision: main
+    path: platform/k8s/superset
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: superset
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

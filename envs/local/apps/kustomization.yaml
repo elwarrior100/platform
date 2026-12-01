@@ -5,3 +5,4 @@ resources:
   - ../../../platform/argocd/apps
   - secret-store.yaml
   - ingress.yaml
+  - superset.yaml          # local only until ADR-026 step 9

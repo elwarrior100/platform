@@ -88,3 +88,20 @@ spec:
             pathType: Prefix
             backend:
               service: {name: openmetadata, port: {number: 8585}}
+---
+# Superset (BI dashboards, modbus ADR-026): http://superset.localhost
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: superset
+  namespace: superset
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: superset.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: {name: superset, port: {number: 8088}}

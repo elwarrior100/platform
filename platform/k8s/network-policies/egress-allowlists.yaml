@@ -78,3 +78,22 @@ spec:
         - ipBlock: {cidr: 192.168.5.15/32}
         - ipBlock: {cidr: 10.0.0.43/32}
       ports: [{port: 443, protocol: TCP}, {port: 6443, protocol: TCP}]
+---
+# superset: its metadata database and the BI database (both in the platform Postgres); no internet (modbus ADR-026 §6)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egress-allowlist
+  namespace: superset
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:   # DNS (CoreDNS)
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+    - to:   # Postgres: database superset (metadata) and serving (gold views, as superset_reader)
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: data}}
+          podSelector: {matchLabels: {app: postgres}}
+      ports: [{port: 5432, protocol: TCP}]
