@@ -54,6 +54,7 @@ jobs:
       contents: read
       packages: write
     strategy:
+      fail-fast: false             # one image failing its scan must not cancel the other's build
       matrix:
         image: [lakefs-gc, superset]
     steps:

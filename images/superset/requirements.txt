@@ -1,4 +1,17 @@
-# PostgreSQL driver for Superset (its metadata database and the BI database "serving"). arm64 wheel for the image's
-# Python 3.10; the hash is PyPI's sha256 of that file (2026-12-01), so a different file fails the build.
+# Installed into Superset's virtual environment at build time; arm64 wheels for the image's Python 3.12, each pinned by
+# PyPI's sha256 (2026-12-01), so a different file fails the build.
+# The PostgreSQL driver (the official image has none): Superset's metadata and the BI database "serving".
 psycopg2-binary==2.9.13 \
-    --hash=sha256:f124954a32640dfb5c000d33028f48053930d7ff226bc74cde5fb316f9c6fcb6
+    --hash=sha256:3dc3372b3731b3ef23407fe06b94f640ef87a2bda242fa386033d5589c87514a
+# Fixed versions of the packages the official 6.1.0 image ships with CRITICAL findings (Trivy, 2026-12-01).
+# Pillow 13.0.0 is outside the range Superset 6.1.0 declares (<13), but it is what Superset's own master pins
+# (pillow==13.0.0), and the only version with the fixes; it needs Python >= 3.11, hence the py312 base image.
+# Proved on the local cluster (ADR-026 step 7: server starts, a chart and a dashboard render).
+pillow==13.0.0 \
+    --hash=sha256:8bf295fe459343bc6093c8e5e0df60bfa189e0fcb775a22e2c2488fdeccc6c0d
+pyjwt==2.14.0 \
+    --hash=sha256:ad0cef71c756a56e74863c2919cf0985f72decbcfcb550ee2f422e7c62b5eedc
+brotli==1.2.1 \
+    --hash=sha256:875975f91870682cca4371260522ad3f22d636e845b5c5355c52bc045c0f75c8
+certifi==2026.10.18 \
+    --hash=sha256:73191c47aaa79da394e8fee2dbc2ec827432cab56311122c9e47abf79e390f62

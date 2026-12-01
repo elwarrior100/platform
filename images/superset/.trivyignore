@@ -1,2 +1,2 @@
-# Accepted CRITICAL findings of the superset image, each until a date (then CI fails again and it is re-read).
-# None yet: the first build tells.
+# Accepted CRITICAL findings of the superset image (modbus ADR-026 §8), each with a reason and an expiry date.
+# None: every finding of the official 6.1.0 image is fixed in the Dockerfile (2026-12-01).
