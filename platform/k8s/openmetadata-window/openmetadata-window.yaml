@@ -1,0 +1,140 @@
+# OpenMetadata only in a nightly window (modbus ADR-026, P2a). OpenMetadata and OpenSearch hold ~2.1 GiB on the 12 GB
+# Oracle node all day for a catalog that is written once a night. Every 5 minutes this job decides whether they should
+# run, and scales them:
+#   up   inside the window (UTC, env below), or while `scripts/om.sh up` has left an expiry annotation in the future
+#        (platform/openmetadata-up-until on the openmetadata Deployment): OpenSearch first, waits for it Ready, then
+#        OpenMetadata;
+#   down otherwise: OpenMetadata first, then OpenSearch. An expired annotation is removed, so a forgotten `om.sh up`
+#        goes down on its own.
+# Argo CD ignores the replicas of these two (ignoreDifferences + RespectIgnoreDifferences in their applications), so it
+# neither undoes the scaling nor reports it as a difference. Scaling to 0 keeps OpenSearch's volume (the PVC stays).
+# Image: the pinned oci-cli image already used by the ops jobs, only for its Python (the official kubectl image has no
+# shell to hold this logic). Permissions: get and scale these two objects by name, and patch the Deployment's
+# annotation; nothing else. Egress: the API server only (egress-allowlists.yaml already allows it in this namespace).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: openmetadata-window
+  namespace: openmetadata
+automountServiceAccountToken: false     # mounted only into the job's pod (below)
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: openmetadata-window
+  namespace: openmetadata
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [openmetadata]
+    verbs: [get, patch]                  # patch: only to remove an expired om.sh annotation
+  - apiGroups: [apps]
+    resources: [statefulsets]
+    resourceNames: [opensearch]
+    verbs: [get]
+  - apiGroups: [apps]
+    resources: [deployments/scale, statefulsets/scale]
+    resourceNames: [openmetadata, opensearch]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: openmetadata-window
+  namespace: openmetadata
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: openmetadata-window}
+subjects:
+  - {kind: ServiceAccount, name: openmetadata-window, namespace: openmetadata}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: openmetadata-window
+  namespace: openmetadata
+spec:
+  schedule: "*/5 * * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0                    # the next run, 5 minutes later, is the retry
+      activeDeadlineSeconds: 280
+      ttlSecondsAfterFinished: 3600
+      template:
+        metadata:
+          labels: {app: openmetadata-window}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: openmetadata-window
+          automountServiceAccountToken: true
+          securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+          containers:
+            - name: window
+              image: ghcr.io/oracle/oci-cli:latest@sha256:2127c2f50ee1353fa78cbf538ab91ffaccc0d02b6d0b4144530cef6ee69709f5
+              env:
+                # The window (UTC): after the gold (02:40) and its serving copy, so the two never peak together; the
+                # catalog is published at 03:05 and the recovery task sends what was missed (ADR-026 section 4).
+                - {name: WINDOW_START, value: "02:50"}
+                - {name: WINDOW_END, value: "03:25"}
+                - {name: HOME, value: /tmp}
+              resources:
+                requests: {cpu: 10m, memory: 48Mi}
+                limits: {memory: 128Mi}
+              securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+              command: [python3, -c]
+              args:
+                - |
+                  import datetime, json, os, ssl, time, urllib.request
+                  SA = "/var/run/secrets/kubernetes.io/serviceaccount"
+                  API = "https://kubernetes.default.svc/apis/apps/v1/namespaces/openmetadata"
+                  OS, OM = API + "/statefulsets/opensearch", API + "/deployments/openmetadata"
+                  HOLD = "platform/openmetadata-up-until"
+                  token = open(SA + "/token").read()
+                  ctx = ssl.create_default_context(cafile=SA + "/ca.crt")
+
+                  def call(method, url, body=None):
+                      req = urllib.request.Request(url, method=method,
+                                                   data=None if body is None else json.dumps(body).encode(),
+                                                   headers={"Authorization": "Bearer " + token,
+                                                            "Content-Type": "application/merge-patch+json"})
+                      return json.load(urllib.request.urlopen(req, context=ctx, timeout=20))
+
+                  def scale(url, n, name):
+                      call("PATCH", url + "/scale", {"spec": {"replicas": n}})
+                      print(f"{name} -> {n}", flush=True)
+
+                  now = datetime.datetime.now(datetime.timezone.utc)
+                  start, end, hm = os.environ["WINDOW_START"], os.environ["WINDOW_END"], now.strftime("%H:%M")
+                  in_window = start <= hm < end
+                  om = call("GET", OM)
+                  hold = (om["metadata"].get("annotations") or {}).get(HOLD)
+                  held = False
+                  if hold:
+                      try:
+                          held = datetime.datetime.fromisoformat(hold) > now
+                      except ValueError:
+                          print(f"unreadable {HOLD}={hold!r}: treated as expired")
+                      if not held:
+                          call("PATCH", OM, {"metadata": {"annotations": {HOLD: None}}})
+                          print(f"om.sh up expired ({hold}): annotation removed")
+                  want = in_window or held
+                  print(f"{hm} UTC, window {start}-{end}, om.sh until {hold or '-'}: {'up' if want else 'down'}", flush=True)
+                  os_ = call("GET", OS)
+                  if want:
+                      if os_["spec"]["replicas"] == 0:
+                          scale(OS, 1, "opensearch")
+                      deadline = time.time() + 240
+                      while (os_.get("status", {}).get("readyReplicas") or 0) < 1:
+                          if time.time() > deadline:
+                              raise SystemExit("opensearch not Ready after 4 min: OpenMetadata stays down; next run retries")
+                          time.sleep(10)
+                          os_ = call("GET", OS)
+                      if om["spec"]["replicas"] == 0:
+                          scale(OM, 1, "openmetadata")
+                  else:
+                      if om["spec"]["replicas"] > 0:
+                          scale(OM, 0, "openmetadata")
+                      if os_["spec"]["replicas"] > 0:
+                          scale(OS, 0, "opensearch")

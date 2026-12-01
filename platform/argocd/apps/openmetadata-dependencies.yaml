@@ -35,3 +35,7 @@ spec:
       kind: StatefulSet
       jsonPointers:
         - /spec/volumeClaimTemplates   # fields Kubernetes fills in (volumeMode, status), as in the data app
+    - group: apps
+      kind: StatefulSet
+      name: opensearch
+      jsonPointers: [/spec/replicas]   # owned by the window CronJob (platform/k8s/openmetadata-window, modbus ADR-026)

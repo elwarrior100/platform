@@ -5,7 +5,7 @@ metadata:
   name: openmetadata
   namespace: argocd
   labels:
-    platform/values-source-1: "true"   # source 1 reads this repository: each environment sets which branch
+    platform/values-source: "true"     # sources 1 and 2 read this repository: each environment sets which branch
   annotations:
     argocd.argoproj.io/sync-wave: "4"
 spec:
@@ -20,6 +20,10 @@ spec:
     - repoURL: https://github.com/elwarrior100/platform.git
       targetRevision: main
       ref: values
+    # The nightly window (modbus ADR-026, P2a): a CronJob that scales OpenMetadata and OpenSearch up and down.
+    - repoURL: https://github.com/elwarrior100/platform.git
+      targetRevision: main
+      path: platform/k8s/openmetadata-window
   destination:
     server: https://kubernetes.default.svc
     namespace: openmetadata
@@ -29,3 +33,10 @@ spec:
       selfHeal: true
     syncOptions:
       - ServerSideApply=true
+      - RespectIgnoreDifferences=true    # without it a sync would put back the replicas the window took away
+  # The window CronJob owns the replica count (0 outside the window); Argo CD neither diffs nor resets it.
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      name: openmetadata
+      jsonPointers: [/spec/replicas]
