@@ -61,6 +61,9 @@ spec:
     spec:
       serviceAccountName: superset
       automountServiceAccountToken: false
+      # no Docker-style service variables: the Service "superset" would inject SUPERSET_PORT=tcp://10.43.x.x:8088,
+      # which is exactly the variable the image's run-server.sh reads as the port ("'tcp' is not a valid port number")
+      enableServiceLinks: false
       securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
       initContainers:
         - name: migrate
@@ -104,6 +107,7 @@ spec:
           env:
             - {name: SUPERSET_HOME, value: /app/superset_home}
             - {name: HOME, value: /tmp}
+            - {name: SUPERSET_PORT, value: "8088"}
             - {name: SERVER_WORKER_AMOUNT, value: "1"}
             - {name: SERVER_WORKER_CLASS, value: gthread}
             - {name: SERVER_THREADS_AMOUNT, value: "4"}
