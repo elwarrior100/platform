@@ -151,6 +151,13 @@ kubelet:
       - action: drop
         regex: '(apiserver_request_duration_seconds|etcd_request_duration_seconds|apiserver_watch_list_duration_seconds|apiserver_response_sizes|apiserver_watch_cache_read_wait_seconds|apiserver_request_body_size_bytes|apiserver_watch_events_sizes|workqueue_work_duration_seconds)_bucket'
         sourceLabels: [__name__]
+      # Memory (2026-12-01, modbus ADR-026 step 3): k3s runs everything in one process, so the kubelet's /metrics also
+      # carries the API server, etcd/kine, scheduler and work-queue metrics: 20 757 of its 24 498 series on Oracle. The
+      # apiserver job already brings what the alert rules and dashboards read (all of them select job="apiserver";
+      # checked against every PrometheusRule and dashboard configmap), so the kubelet copy is dropped.
+      - action: drop
+        regex: '(apiserver|etcd|workqueue|scheduler|kine|apiextensions|aggregator|authentication|authorization|watch_cache)_.+'
+        sourceLabels: [__name__]
 # Grafana's sidecars read dashboards/datasources from configmaps (labelled grafana_dashboard / grafana_datasource) in
 # any namespace; nothing else (see grafana.rbac above).
 extraManifests:

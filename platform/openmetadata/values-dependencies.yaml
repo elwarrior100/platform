@@ -9,7 +9,10 @@ airflow:
 opensearch:
   enabled: true
   imagePullPolicy: IfNotPresent
-  opensearchJavaOpts: "-Xmx512m -Xms512m"   # a catalog of a few dozen tables; 512m is the floor (2026-11-15: was 1g)
+  # Heap: a catalog of a few dozen tables (6 809 documents, 7 MiB on disk on Oracle, 2026-12-01). Measured with 512m:
+  # the old generation (the live data) peaked at 182 MiB. 384m keeps it at twice the live data (modbus ADR-026 step 3;
+  # 2026-11-15: 1g -> 512m). Requests/limits below follow: heap + ~250 MiB off-heap + headroom.
+  opensearchJavaOpts: "-Xmx384m -Xms384m"
   persistence:
     size: 10Gi
     image: busybox
@@ -17,10 +20,10 @@ opensearch:
   resources:
     requests:
       cpu: "50m"          # measured ~6-20m; the request is what the scheduler reserves (2 OCPU, k3s needs its share)
-      memory: "900M"
+      memory: "800M"      # measured 974 Mi with a 512m heap (2026-12-01); ~128 Mi less with 384m
     limits:
       cpu: "1"            # at most half of the 2 OCPU on Oracle (written as Kubernetes stores it, so Argo CD sees no diff)
-      memory: "1200M"
+      memory: "1100M"
   majorVersion: '3'
   image:
     tag: 3.5.0@sha256:dbb01641baadae5104e18acd888bf05e8fdd9af3567fd30624a76ba3e5a31dec
