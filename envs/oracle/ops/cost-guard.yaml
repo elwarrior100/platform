@@ -46,10 +46,13 @@ spec:
                 - {name: DRY_RUN, value: "false"}
                 # service families zeroed by the quota: everything that supports quotas and can be paid for, except
                 # the account's own governance (compartments, identity, limits, regions...), so you can always
-                # recover. Checked against `oci limits definition list` (2026-11-16).
+                # recover. Checked against `oci limits definition list` (2026-11-16). Compute quotas are three
+                # families: compute (instances per shape), compute-core (OCPUs) and compute-memory (GB); without the
+                # last two a paid VM could still be created after the guard trips (found 2026-12-01). All names here
+                # were accepted by Oracle in the tesouro-free-only quota (2026-12-01).
                 - name: FAMILIES
                   value: >-
-                    compute compute-management block-storage object-storage filesystem load-balancer
+                    compute compute-core compute-memory compute-management block-storage object-storage filesystem load-balancer
                     network-load-balancer-api network-firewall vcn vpn fast-connect database mysql postgresql nosql
                     redis open-search oci-kafka streaming queue container-engine faas api-gateway kms ai-generative
                     generative-ai-agent ai-language ai-speech ai-vision ai-document ai-anomaly-detection ai-forecasting
