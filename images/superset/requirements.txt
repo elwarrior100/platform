@@ -1,0 +1,4 @@
+# PostgreSQL driver for Superset (its metadata database and the BI database "serving"). arm64 wheel for the image's
+# Python 3.10; the hash is PyPI's sha256 of that file (2026-12-01), so a different file fails the build.
+psycopg2-binary==2.9.13 \
+    --hash=sha256:f124954a32640dfb5c000d33028f48053930d7ff226bc74cde5fb316f9c6fcb6

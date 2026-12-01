@@ -1,0 +1,2 @@
+# Accepted CRITICAL findings of the superset image, each until a date (then CI fails again and it is re-read).
+# None yet: the first build tells.
