@@ -86,7 +86,7 @@ spec:
               command: [python3, -c]
               args:
                 - |
-                  import datetime, json, os, ssl, time, urllib.request
+                  import datetime, json, os, ssl, time, urllib.error, urllib.request
                   SA = "/var/run/secrets/kubernetes.io/serviceaccount"
                   API = "https://kubernetes.default.svc/apis/apps/v1/namespaces/openmetadata"
                   OS, OM = API + "/statefulsets/opensearch", API + "/deployments/openmetadata"
@@ -99,7 +99,18 @@ spec:
                                                    data=None if body is None else json.dumps(body).encode(),
                                                    headers={"Authorization": "Bearer " + token,
                                                             "Content-Type": "application/merge-patch+json"})
-                      return json.load(urllib.request.urlopen(req, context=ctx, timeout=20))
+                      # A new pod's first packets can be refused ("No route to host") until k3s' network-policy
+                      # controller adds its IP to the allow rules (seen on Oracle, 2026-12-03): retry for ~30 s.
+                      for attempt in range(10):
+                          try:
+                              return json.load(urllib.request.urlopen(req, context=ctx, timeout=20))
+                          except urllib.error.HTTPError:
+                              raise
+                          except (urllib.error.URLError, OSError) as error:
+                              if attempt == 9:
+                                  raise
+                              print(f"API not reachable yet ({error}); retrying in 3 s", flush=True)
+                              time.sleep(3)
 
                   def scale(url, n, name):
                       call("PATCH", url + "/scale", {"spec": {"replicas": n}})
