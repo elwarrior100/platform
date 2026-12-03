@@ -1,0 +1,23 @@
+slice_name: Cobertura dos dados
+description: null
+certified_by: null
+certification_details: null
+viz_type: big_number_total
+params:
+  datasource: 11__table
+  viz_type: big_number_total
+  time_range: No filter
+  metric: cobertura
+  subheader: "abaixo de 100 %: n\xFAmeros incompletos"
+  header_font_size: 0.4
+  adhoc_filters: []
+query_context: '{"datasource": {"id": 11, "type": "table"}, "force": false, "queries":
+  [{"metrics": ["cobertura"], "columns": [], "filters": [], "time_range": "No filter",
+  "extras": {"having": "", "where": ""}}], "form_data": {"datasource": "11__table",
+  "viz_type": "big_number_total", "time_range": "No filter", "metric": "cobertura",
+  "subheader": "abaixo de 100 %: n\u00fameros incompletos", "header_font_size": 0.4,
+  "adhoc_filters": []}, "result_format": "json", "result_type": "full"}'
+cache_timeout: null
+uuid: 0f98e193-38ab-5f5e-b649-b025f05a2499
+version: 1.0.0
+dataset_uuid: 94f47bc5-1031-5b06-8c71-4c5a695c790c

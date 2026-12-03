@@ -66,12 +66,19 @@ jobs:
           grep -c '^kind:' /tmp/local.yaml /tmp/oracle.yaml
       - name: manifests (kubeconform)
         run: |
-          kubeconform -strict -summary -ignore-missing-schemas \
+          kubeconform -strict -summary -ignore-missing-schemas -ignore-filename-pattern 'superset/assets/' \
             -schema-location default \
             -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
             platform/k8s projects platform/argocd/apps platform/argocd/projects \
             envs/local/secret-store envs/oracle/secret-store envs/oracle/backup envs/oracle/ops envs/oracle/lakefs-gc \
             envs/local/ingress envs/oracle/ingress /tmp/local.yaml /tmp/oracle.yaml
+      - name: superset assets (no password in git; modbus ADR-026 C1)
+        run: |
+          # every database exported to platform/k8s/superset/assets must have its password masked (the import Job
+          # passes it from the vault); a real one here fails the build
+          bad=$(grep -rhE '^sqlalchemy_uri:' platform/k8s/superset/assets | grep -v 'XXXXXXXXXX' || true)
+          if [ -n "$bad" ]; then echo "::error::unmasked database password in platform/k8s/superset/assets"; exit 1; fi
+          grep -rlE '^sqlalchemy_uri:' platform/k8s/superset/assets | sed 's/^/masked: /'
       - name: terraform (fmt + validate, no backend)
         working-directory: terraform/oracle
         run: |

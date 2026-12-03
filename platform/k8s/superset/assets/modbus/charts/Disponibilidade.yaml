@@ -1,0 +1,23 @@
+slice_name: Disponibilidade
+description: null
+certified_by: null
+certification_details: null
+viz_type: big_number_total
+params:
+  datasource: 11__table
+  viz_type: big_number_total
+  time_range: No filter
+  metric: disponibilidade
+  subheader: "todos os ativos, per\xEDodo escolhido"
+  header_font_size: 0.4
+  adhoc_filters: []
+query_context: '{"datasource": {"id": 11, "type": "table"}, "force": false, "queries":
+  [{"metrics": ["disponibilidade"], "columns": [], "filters": [], "time_range": "No
+  filter", "extras": {"having": "", "where": ""}}], "form_data": {"datasource": "11__table",
+  "viz_type": "big_number_total", "time_range": "No filter", "metric": "disponibilidade",
+  "subheader": "todos os ativos, per\u00edodo escolhido", "header_font_size": 0.4,
+  "adhoc_filters": []}, "result_format": "json", "result_type": "full"}'
+cache_timeout: null
+uuid: a5328e61-c03c-5143-9e6c-a9c3627adfbb
+version: 1.0.0
+dataset_uuid: 94f47bc5-1031-5b06-8c71-4c5a695c790c

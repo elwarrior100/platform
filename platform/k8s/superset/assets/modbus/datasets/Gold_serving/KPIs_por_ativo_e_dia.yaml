@@ -1,0 +1,520 @@
+table_name: KPIs por ativo e dia
+main_dttm_col: production_date
+currency_code_column: null
+description: "gold.kpi_asset_day com o tipo de ativo (ADR-026 \xA71.1)"
+default_endpoint: null
+offset: 0
+cache_timeout: null
+catalog: serving
+schema: gold
+sql: 'SELECT k.*, a.asset_type
+
+  FROM gold.kpi_asset_day k
+
+  JOIN gold.dim_asset a ON a.release = k.release AND a.asset_id = k.asset_id'
+params: null
+template_params: null
+filter_select_enabled: true
+fetch_values_predicate: null
+extra: null
+normalize_columns: false
+always_filter_main_dttm: false
+folders: null
+uuid: 94f47bc5-1031-5b06-8c71-4c5a695c790c
+metrics:
+- metric_name: kwh_m3
+  verbose_name: "Consumo espec\xEDfico (kWh/m\xB3)"
+  metric_type: null
+  expression: SUM(CASE WHEN energy_s > 0 AND volume_m3 > 0 THEN energy_kwh END) /
+    NULLIF(SUM(CASE WHEN energy_s > 0 AND volume_m3 > 0 THEN volume_m3 END), 0)
+  description: "energia da bomba por m\xB3 bombeado (s\xF3 linhas com energia e volume)"
+  d3format: ',.3f'
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: rendimento
+  verbose_name: Rendimento (bomba, motor)
+  metric_type: null
+  expression: SUM(CASE WHEN asset_type IN ('pump', 'motor') THEN useful_kwh END) /
+    NULLIF(SUM(CASE WHEN asset_type IN ('pump', 'motor') THEN useful_basis_kwh END),
+    0)
+  description: "energia \xFAtil \xF7 energia el\xE9trica"
+  d3format: ',.1%'
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: alarmes_24h
+  verbose_name: Alarmes / 24 h
+  metric_type: null
+  expression: SUM(alarms) * 86400.0 / NULLIF(SUM(CASE WHEN alarms IS NOT NULL THEN
+    run_s END), 0)
+  description: "alarmes por 24 h a funcionar (s\xF3 ativos com alarme)"
+  d3format: ',.2f'
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: cop
+  verbose_name: COP (chiller)
+  metric_type: null
+  expression: SUM(CASE WHEN asset_type = 'chiller' THEN useful_kwh END) / NULLIF(SUM(CASE
+    WHEN asset_type = 'chiller' THEN useful_basis_kwh END), 0)
+  description: "frio produzido \xF7 energia el\xE9trica do chiller"
+  d3format: ',.2f'
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: cobertura
+  verbose_name: Cobertura
+  metric_type: null
+  expression: 1 - SUM(no_data_s)::float / NULLIF(SUM(hours * 3600), 0)
+  description: "parte do tempo com dados; abaixo de 100 % os outros n\xFAmeros valem\
+    \ menos"
+  d3format: ',.1%'
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: dias_incompletos
+  verbose_name: Dias/turnos incompletos
+  metric_type: null
+  expression: SUM(CASE WHEN complete THEN 0 ELSE 1 END)
+  description: "linhas com horas em falta (os n\xFAmeros desse per\xEDodo est\xE3\
+    o incompletos)"
+  d3format: ',d'
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: disponibilidade
+  verbose_name: Disponibilidade
+  metric_type: null
+  expression: SUM(run_planned_s)::float / NULLIF(SUM(planned_with_data_s), 0)
+  description: "tempo a funcionar \xF7 tempo planeado COM dados (sem paragens planeadas\
+    \ nem segundos sem dados)"
+  d3format: ',.1%'
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: mtbf_h
+  verbose_name: MTBF (h)
+  metric_type: null
+  expression: SUM(run_s) / 3600.0 / NULLIF(SUM(failures), 0)
+  description: horas a funcionar por avaria; vazio sem avarias
+  d3format: ',.1f'
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: mttr_h
+  verbose_name: MTTR (h)
+  metric_type: null
+  expression: SUM(fault_s) / 3600.0 / NULLIF(SUM(failures), 0)
+  description: "horas de repara\xE7\xE3o por avaria; vazio sem avarias"
+  d3format: ',.2f'
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: energia_kwh
+  verbose_name: Energia (kWh)
+  metric_type: null
+  expression: SUM(energy_kwh)
+  description: "energia el\xE9trica consumida"
+  d3format: ',.0f'
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: avarias
+  verbose_name: Avarias
+  metric_type: null
+  expression: SUM(failures)
+  description: "n\xFAmero de avarias"
+  d3format: ',d'
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: count
+  verbose_name: COUNT(*)
+  metric_type: count
+  expression: COUNT(*)
+  description: null
+  d3format: null
+  currency: null
+  extra: null
+  warning_text: null
+columns:
+- column_name: alarms_per_24h_run
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: FLOAT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: kwh_per_m3
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: FLOAT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: volume_m3
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: FLOAT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: complete
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: BOOLEAN
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: start_utc
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: DATETIMETZ
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: end_utc
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: DATETIMETZ
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: production_date
+  verbose_name: null
+  is_dttm: true
+  is_active: true
+  type: DATE
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: useful_basis_kwh
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: FLOAT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: mtbf_h
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: FLOAT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: energy_kwh
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: FLOAT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: useful_kwh
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: FLOAT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: mttr_h
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: FLOAT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: availability
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: FLOAT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: coverage
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: FLOAT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: efficiency
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: FLOAT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: cop
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: FLOAT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: planned_with_data_s
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: LONGINTEGER
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: no_data_s
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: LONGINTEGER
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: run_planned_s
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: LONGINTEGER
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: planned_stop_s
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: LONGINTEGER
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: fault_s
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: LONGINTEGER
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: energy_s
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: LONGINTEGER
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: run_s
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: LONGINTEGER
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: alarms
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: LONGINTEGER
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: failures
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: LONGINTEGER
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: hours
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: LONGINTEGER
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: asset_id
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: STRING
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: asset_type
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: STRING
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: release
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: STRING
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+version: 1.0.0
+database_uuid: 5a821a3b-aca7-503a-ae0f-772ce1145f8f

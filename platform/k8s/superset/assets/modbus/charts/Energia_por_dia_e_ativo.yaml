@@ -1,0 +1,29 @@
+slice_name: Energia por dia e ativo
+description: null
+certified_by: null
+certification_details: null
+viz_type: echarts_timeseries_bar
+params:
+  datasource: 11__table
+  viz_type: echarts_timeseries_bar
+  time_range: No filter
+  x_axis: production_date
+  time_grain_sqla: P1D
+  metrics:
+  - energia_kwh
+  groupby:
+  - asset_id
+  stack: Stack
+  row_limit: 1000
+query_context: '{"datasource": {"id": 11, "type": "table"}, "force": false, "queries":
+  [{"metrics": ["energia_kwh"], "row_limit": 1000, "columns": [{"timeGrain": "P1D",
+  "columnType": "BASE_AXIS", "sqlExpression": "production_date", "label": "production_date",
+  "expressionType": "SQL"}, "asset_id"], "filters": [], "time_range": "No filter",
+  "extras": {"having": "", "where": ""}}], "form_data": {"datasource": "11__table",
+  "viz_type": "echarts_timeseries_bar", "time_range": "No filter", "x_axis": "production_date",
+  "time_grain_sqla": "P1D", "metrics": ["energia_kwh"], "groupby": ["asset_id"], "stack":
+  "Stack", "row_limit": 1000}, "result_format": "json", "result_type": "full"}'
+cache_timeout: null
+uuid: 996f4591-41d8-55fc-a8d6-77938017652d
+version: 1.0.0
+dataset_uuid: 94f47bc5-1031-5b06-8c71-4c5a695c790c

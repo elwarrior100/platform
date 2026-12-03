@@ -1,0 +1,335 @@
+dashboard_title: "F\xE1brica \u2014 KPIs executivos"
+description: null
+css: null
+slug: kpis
+certified_by: null
+certification_details: null
+published: true
+uuid: 1411871f-e9bf-5367-a78a-8b66e442ed63
+position:
+  DASHBOARD_VERSION_KEY: v2
+  ROOT_ID:
+    type: ROOT
+    id: ROOT_ID
+    children:
+    - GRID_ID
+  GRID_ID:
+    type: GRID
+    id: GRID_ID
+    children:
+    - ROW-0
+    - ROW-1
+    - ROW-2
+    - ROW-N-24KPVXC0
+    parents:
+    - ROOT_ID
+  ROW-0:
+    type: ROW
+    id: ROW-0
+    children:
+    - CHART-disp
+    - CHART-kwh
+    - CHART-cop
+    - CHART-cob
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    meta:
+      background: BACKGROUND_TRANSPARENT
+  CHART-disp:
+    type: CHART
+    id: CHART-disp
+    children: []
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-0
+    meta:
+      chartId: 30
+      width: 3
+      height: 50
+  CHART-kwh:
+    type: CHART
+    id: CHART-kwh
+    children: []
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-0
+    meta:
+      chartId: 31
+      width: 3
+      height: 50
+  CHART-cop:
+    type: CHART
+    id: CHART-cop
+    children: []
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-0
+    meta:
+      chartId: 32
+      width: 3
+      height: 50
+  CHART-cob:
+    type: CHART
+    id: CHART-cob
+    children: []
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-0
+    meta:
+      chartId: 33
+      width: 3
+      height: 50
+  ROW-1:
+    type: ROW
+    id: ROW-1
+    children:
+    - CHART-turno
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    meta:
+      background: BACKGROUND_TRANSPARENT
+  CHART-turno:
+    type: CHART
+    id: CHART-turno
+    children: []
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-1
+    meta:
+      chartId: 34
+      width: 12
+      height: 70
+  ROW-2:
+    type: ROW
+    id: ROW-2
+    children:
+    - CHART-dia
+    - CHART-energia
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    meta:
+      background: BACKGROUND_TRANSPARENT
+  CHART-dia:
+    type: CHART
+    id: CHART-dia
+    children: []
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-2
+    meta:
+      chartId: 35
+      width: 6
+      height: 50
+  CHART-energia:
+    type: CHART
+    id: CHART-energia
+    children: []
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-2
+    meta:
+      chartId: 36
+      width: 6
+      height: 50
+  ROW-N-24KPVXC0:
+    children:
+    - CHART-F7IIP4GC
+    - CHART-L8NS8MVH
+    - CHART-5T2U1TIZ
+    - CHART-UQBBLQ5Y
+    - CHART-2827ZRAG
+    - CHART-PIHTW986
+    - CHART-0T6DOJFJ
+    id: ROW-N-24KPVXC0
+    meta:
+      '0': ROOT_ID
+      background: BACKGROUND_TRANSPARENT
+    type: ROW
+    parents:
+    - ROOT_ID
+    - GRID_ID
+  CHART-F7IIP4GC:
+    children: []
+    id: CHART-F7IIP4GC
+    meta:
+      chartId: 35
+      height: 50
+      sliceName: Disponibilidade por dia
+      uuid: 750512e3-7c9b-5bfe-9dd5-aa9880ea434f
+      width: 4
+    type: CHART
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-N-24KPVXC0
+  CHART-L8NS8MVH:
+    children: []
+    id: CHART-L8NS8MVH
+    meta:
+      chartId: 30
+      height: 50
+      sliceName: Disponibilidade
+      uuid: a5328e61-c03c-5143-9e6c-a9c3627adfbb
+      width: 4
+    type: CHART
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-N-24KPVXC0
+  CHART-5T2U1TIZ:
+    children: []
+    id: CHART-5T2U1TIZ
+    meta:
+      chartId: 32
+      height: 50
+      sliceName: COP do chiller
+      uuid: 86084e40-9a26-5a00-9729-a89f5f4229ce
+      width: 4
+    type: CHART
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-N-24KPVXC0
+  CHART-UQBBLQ5Y:
+    children: []
+    id: CHART-UQBBLQ5Y
+    meta:
+      chartId: 31
+      height: 50
+      sliceName: "Consumo espec\xEDfico da bomba"
+      uuid: a120a0a3-d54b-5ef7-b42d-bbde0700c99e
+      width: 4
+    type: CHART
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-N-24KPVXC0
+  CHART-2827ZRAG:
+    children: []
+    id: CHART-2827ZRAG
+    meta:
+      chartId: 34
+      height: 50
+      sliceName: Por ativo e turno
+      uuid: d8ec1ec6-2348-5fa7-83af-02b1d9246993
+      width: 4
+    type: CHART
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-N-24KPVXC0
+  CHART-PIHTW986:
+    children: []
+    id: CHART-PIHTW986
+    meta:
+      chartId: 33
+      height: 50
+      sliceName: Cobertura dos dados
+      uuid: 0f98e193-38ab-5f5e-b649-b025f05a2499
+      width: 4
+    type: CHART
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-N-24KPVXC0
+  CHART-0T6DOJFJ:
+    children: []
+    id: CHART-0T6DOJFJ
+    meta:
+      chartId: 36
+      height: 50
+      sliceName: Energia por dia e ativo
+      uuid: 996f4591-41d8-55fc-a8d6-77938017652d
+      width: 4
+    type: CHART
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-N-24KPVXC0
+metadata:
+  native_filter_configuration:
+  - id: NATIVE_FILTER-periodo
+    name: "Per\xEDodo"
+    filterType: filter_time
+    type: NATIVE_FILTER
+    description: "dias de produ\xE7\xE3o"
+    targets:
+    - {}
+    controlValues:
+      enableEmptyFilter: false
+    defaultDataMask:
+      filterState: {}
+      extraFormData: {}
+      ownState: {}
+    cascadeParentIds: []
+    scope:
+      rootPath:
+      - ROOT_ID
+      excluded: []
+  - id: NATIVE_FILTER-ativo
+    name: Ativo
+    filterType: filter_select
+    type: NATIVE_FILTER
+    description: ''
+    targets:
+    - column:
+        name: asset_id
+      datasetUuid: 94f47bc5-1031-5b06-8c71-4c5a695c790c
+    controlValues:
+      multiSelect: true
+      enableEmptyFilter: false
+      searchAllOptions: false
+      inverseSelection: false
+    defaultDataMask:
+      filterState: {}
+      extraFormData: {}
+      ownState: {}
+    cascadeParentIds: []
+    scope:
+      rootPath:
+      - ROOT_ID
+      excluded: []
+  - id: NATIVE_FILTER-turno
+    name: Turno
+    filterType: filter_select
+    type: NATIVE_FILTER
+    description: ''
+    targets:
+    - column:
+        name: shift
+      datasetUuid: 85528bc9-306a-57b6-84bf-aa120790ead5
+    controlValues:
+      multiSelect: true
+      enableEmptyFilter: false
+      searchAllOptions: false
+      inverseSelection: false
+    defaultDataMask:
+      filterState: {}
+      extraFormData: {}
+      ownState: {}
+    cascadeParentIds: []
+    scope:
+      rootPath:
+      - ROOT_ID
+      excluded: []
+  color_scheme: supersetColors
+  refresh_frequency: 0
+  cross_filters_enabled: true
+  timed_refresh_immune_slices: []
+  expanded_slices: {}
+  label_colors: {}
+  shared_label_colors: []
+  map_label_colors: {}
+  color_scheme_domain: []
+theme_uuid: null
+version: 1.0.0

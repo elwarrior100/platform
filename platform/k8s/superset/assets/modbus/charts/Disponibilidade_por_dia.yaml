@@ -1,0 +1,30 @@
+slice_name: Disponibilidade por dia
+description: null
+certified_by: null
+certification_details: null
+viz_type: echarts_timeseries_bar
+params:
+  datasource: 11__table
+  viz_type: echarts_timeseries_bar
+  time_range: No filter
+  x_axis: production_date
+  time_grain_sqla: P1D
+  metrics:
+  - disponibilidade
+  groupby:
+  - asset_id
+  y_axis_format: ',.0%'
+  row_limit: 1000
+query_context: '{"datasource": {"id": 11, "type": "table"}, "force": false, "queries":
+  [{"metrics": ["disponibilidade"], "row_limit": 1000, "columns": [{"timeGrain": "P1D",
+  "columnType": "BASE_AXIS", "sqlExpression": "production_date", "label": "production_date",
+  "expressionType": "SQL"}, "asset_id"], "filters": [], "time_range": "No filter",
+  "extras": {"having": "", "where": ""}}], "form_data": {"datasource": "11__table",
+  "viz_type": "echarts_timeseries_bar", "time_range": "No filter", "x_axis": "production_date",
+  "time_grain_sqla": "P1D", "metrics": ["disponibilidade"], "groupby": ["asset_id"],
+  "y_axis_format": ",.0%", "row_limit": 1000}, "result_format": "json", "result_type":
+  "full"}'
+cache_timeout: null
+uuid: 750512e3-7c9b-5bfe-9dd5-aa9880ea434f
+version: 1.0.0
+dataset_uuid: 94f47bc5-1031-5b06-8c71-4c5a695c790c

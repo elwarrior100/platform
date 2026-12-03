@@ -1,0 +1,18 @@
+database_name: Gold (serving)
+sqlalchemy_uri: postgresql+psycopg2://superset_reader:XXXXXXXXXX@postgres.data.svc.cluster.local:5432/serving
+cache_timeout: null
+expose_in_sqllab: false
+allow_run_async: false
+allow_ctas: false
+allow_cvas: false
+allow_dml: false
+allow_file_upload: false
+extra:
+  metadata_params: {}
+  engine_params: {}
+  metadata_cache_timeout: {}
+  schemas_allowed_for_file_upload: []
+impersonate_user: false
+configuration_method: sqlalchemy_form
+uuid: 5a821a3b-aca7-503a-ae0f-772ce1145f8f
+version: 1.0.0
