@@ -18,6 +18,7 @@ spec:
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: backup}}     # nightly pg_dump
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: superset}}     # Superset: its metadata (superset)
                                                                                        # and the gold views (superset_reader)
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: mlflow}}       # MLflow: database mlflow
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}   # Grafana: roles grafana_live
           podSelector: {matchLabels: {app.kubernetes.io/name: grafana}}                 # (ingest: schema live) and
                                                                                         # grafana_serving (serving: gold, quality)

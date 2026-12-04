@@ -97,3 +97,32 @@ spec:
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: data}}
           podSelector: {matchLabels: {app: postgres}}
       ports: [{port: 5432, protocol: TCP}]
+---
+# mlflow: the server (database mlflow, the bucket mlflow through the SeaweedFS S3 gateway) and its expiry CronJob
+# (the Kubernetes API); no internet (modbus ADR-027, D3)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egress-allowlist
+  namespace: mlflow
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:   # DNS (CoreDNS)
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+    - to:   # Postgres: database mlflow (runs, parameters, metrics)
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: data}}
+          podSelector: {matchLabels: {app: postgres}}
+      ports: [{port: 5432, protocol: TCP}]
+    - to:   # SeaweedFS S3 gateway: the bucket mlflow only (its S3 identity, scripts/mlflow-bootstrap.sh)
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: data}}
+          podSelector: {matchLabels: {app: seaweedfs}}
+      ports: [{port: 8333, protocol: TCP}]
+    - to:   # Kubernetes API (the expiry CronJob): service IP, then the node address after translation
+        - ipBlock: {cidr: 10.43.0.1/32}
+        - ipBlock: {cidr: 192.168.5.15/32}
+        - ipBlock: {cidr: 10.0.0.43/32}
+      ports: [{port: 443, protocol: TCP}, {port: 6443, protocol: TCP}]

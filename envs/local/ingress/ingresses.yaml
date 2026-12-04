@@ -105,3 +105,21 @@ spec:
             pathType: Prefix
             backend:
               service: {name: superset, port: {number: 8088}}
+---
+# MLflow (ML experiment tracking, modbus ADR-027): http://mlflow.localhost (only while `scripts/mlflow.sh up`)
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: mlflow
+  namespace: mlflow
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: mlflow.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: {name: mlflow, port: {number: 5000}}
+

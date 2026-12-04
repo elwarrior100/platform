@@ -1,4 +1,5 @@
-# The SeaweedFS pod accepts connections only from lakeFS (plus its garbage collection, and the nightly lake copy), on the S3 gateway (8333). Its filer (8888) and the other
+# The SeaweedFS pod accepts connections only from lakeFS (plus its garbage collection, the nightly lake copy, and the MLflow
+# server with a key limited to the bucket mlflow), on the S3 gateway (8333). Its filer (8888) and the other
 # internal ports have no authentication: without this, any pod could read or delete lake objects at <podIP>:8888 and
 # bypass lakeFS (and its gates). kubectl port-forward and exec still work (they do not go through the pod network).
 apiVersion: networking.k8s.io/v1
@@ -18,5 +19,7 @@ spec:
             matchLabels: {app: lakefs-gc}
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: backup}}   # nightly copy of the lake objects
           podSelector: {matchLabels: {app: lake-sync}}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: mlflow}}   # MLflow: S3 gateway with an identity
+          podSelector: {matchLabels: {app: mlflow}}                                 # limited to the bucket mlflow
       ports:
         - {port: 8333, protocol: TCP}

@@ -1,0 +1,31 @@
+# MLflow, the ML experiment tracking (modbus ADR-027, D3): our own image and manifests. The server's replicas belong to
+# scripts/mlflow.sh and the expiry CronJob, not to Argo CD (ignoreDifferences + RespectIgnoreDifferences).
+# Local only until step 9 of ADR-027 §7 (then it moves to platform/argocd/apps, so a promotion brings it to Oracle).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: mlflow
+  namespace: argocd
+  labels:
+    platform/git-source: "true"     # reads this repository: each environment sets which branch
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/elwarrior100/platform.git
+    targetRevision: main
+    path: platform/k8s/mlflow
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: mlflow
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      name: mlflow
+      jsonPointers: [/spec/replicas]
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions: [RespectIgnoreDifferences=true]

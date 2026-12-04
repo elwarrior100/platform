@@ -6,3 +6,4 @@ resources:
   - secret-store.yaml
   - ingress.yaml
   - superset.yaml          # local only until ADR-026 step 9
+  - mlflow.yaml            # local only until ADR-027 step 9

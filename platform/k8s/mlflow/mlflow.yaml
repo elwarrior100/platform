@@ -1,0 +1,194 @@
+# MLflow (modbus ADR-027, D3): the experiment tracking of the ML phase. Two halves, on purpose:
+# - the STORES are always there: runs, parameters and metrics in the database mlflow of the platform Postgres; models
+#   and files in the SeaweedFS bucket mlflow, through an S3 identity that can only read, write and list that bucket
+#   (scripts/mlflow-bootstrap.sh). Training jobs write to both directly, with the MLflow client: no server needed;
+# - the SERVER (this Deployment: the UI) is off by default (replicas 0) and only runs on demand: `scripts/mlflow.sh up
+#   [hours]` scales it to 1 and writes an expiry time; the CronJob below scales it back to 0 once that time has passed
+#   (the same pattern as OpenMetadata's window, ADR-026 P2a: ~300 MiB that a 12 GB node does not keep for a page that
+#   is opened now and then). Argo CD ignores its replicas (ignoreDifferences in the application).
+# Local only until step 9 of ADR-027 §7.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mlflow
+  namespace: mlflow
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mlflow
+  namespace: mlflow
+spec:
+  replicas: 0                            # off by default: scripts/mlflow.sh up
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: mlflow}
+  template:
+    metadata:
+      labels: {app: mlflow}
+    spec:
+      serviceAccountName: mlflow
+      automountServiceAccountToken: false
+      enableServiceLinks: false          # else Kubernetes injects MLFLOW_PORT=tcp://… and MLflow reads MLFLOW_* variables
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: mlflow
+          image: ghcr.io/elwarrior100/mlflow:ba2f3dc2826a071fb43e79b60f5cacbc37afa246@sha256:f9c8776489d87df67f42f149fec62715efcced9c110f754b0c0289a93383f512
+          command: [sh, -ec]
+          # The password goes into the URI here, inside the pod, never in a manifest. The server creates or upgrades
+          # the schema of the database mlflow at start-up. --no-serve-artifacts: the UI reads the artifacts with its own
+          # S3 identity; the training jobs write them directly, without going through this server.
+          args:
+            - |
+              exec mlflow server \
+                --backend-store-uri "postgresql://mlflow:${DB_PASSWORD}@postgres.data.svc.cluster.local:5432/mlflow" \
+                --default-artifact-root s3://mlflow/artifacts \
+                --no-serve-artifacts \
+                --host 0.0.0.0 --port 5000 --workers 1 \
+                --allowed-hosts "mlflow.localhost,mlflow.localhost:*,localhost,localhost:*,127.0.0.1:*,mlflow.mlflow.svc.cluster.local:*"
+          env:
+            - {name: DB_PASSWORD, valueFrom: {secretKeyRef: {name: mlflow, key: DB_PASSWORD}}}
+            - {name: AWS_ACCESS_KEY_ID, valueFrom: {secretKeyRef: {name: mlflow, key: S3_ACCESS_KEY}}}
+            - {name: AWS_SECRET_ACCESS_KEY, valueFrom: {secretKeyRef: {name: mlflow, key: S3_SECRET_KEY}}}
+            - {name: MLFLOW_S3_ENDPOINT_URL, value: "http://seaweedfs.data.svc.cluster.local:8333"}
+            - {name: AWS_DEFAULT_REGION, value: us-east-1}
+            - {name: HOME, value: /tmp}
+          ports: [{name: http, containerPort: 5000}]
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 15
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            initialDelaySeconds: 60
+            periodSeconds: 60
+            timeoutSeconds: 10
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources:
+            requests: {cpu: 20m, memory: 256Mi}
+            limits: {memory: 768Mi}
+      volumes:
+        - {name: tmp, emptyDir: {sizeLimit: 256Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mlflow
+  namespace: mlflow
+spec:
+  selector: {app: mlflow}
+  ports: [{name: http, port: 5000, targetPort: http}]
+---
+# The expiry of `scripts/mlflow.sh up`: every 5 minutes, scale the server to 0 if the annotation
+# platform/mlflow-up-until is absent or in the past (and remove an expired one). Permissions: read and scale this one
+# Deployment, patch its annotation; nothing else. Egress: the API server only (egress-allowlists.yaml).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mlflow-window
+  namespace: mlflow
+automountServiceAccountToken: false     # mounted only into the job's pod (below)
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: mlflow-window
+  namespace: mlflow
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [mlflow]
+    verbs: [get, patch]
+  - apiGroups: [apps]
+    resources: [deployments/scale]
+    resourceNames: [mlflow]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: mlflow-window
+  namespace: mlflow
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: mlflow-window}
+subjects:
+  - {kind: ServiceAccount, name: mlflow-window, namespace: mlflow}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: mlflow-window
+  namespace: mlflow
+spec:
+  schedule: "*/5 * * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0                    # the next run, 5 minutes later, is the retry
+      activeDeadlineSeconds: 120
+      ttlSecondsAfterFinished: 3600
+      template:
+        metadata:
+          labels: {app: mlflow-window}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: mlflow-window
+          automountServiceAccountToken: true
+          securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+          containers:
+            - name: window
+              # the pinned oci-cli image of the ops jobs, only for its Python (as openmetadata-window)
+              image: ghcr.io/oracle/oci-cli:latest@sha256:2127c2f50ee1353fa78cbf538ab91ffaccc0d02b6d0b4144530cef6ee69709f5
+              env:
+                - {name: HOME, value: /tmp}
+              resources:
+                requests: {cpu: 10m, memory: 48Mi}
+                limits: {memory: 128Mi}
+              securityContext: {runAsUser: 1000, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}, readOnlyRootFilesystem: true}
+              command: [python3, -c]
+              args:
+                - |
+                  import datetime, json, ssl, time, urllib.error, urllib.request
+                  SA = "/var/run/secrets/kubernetes.io/serviceaccount"
+                  URL = "https://kubernetes.default.svc/apis/apps/v1/namespaces/mlflow/deployments/mlflow"
+                  HOLD = "platform/mlflow-up-until"
+                  token = open(SA + "/token").read()
+                  ctx = ssl.create_default_context(cafile=SA + "/ca.crt")
+
+                  def call(method, url, body=None):
+                      req = urllib.request.Request(url, method=method,
+                                                   data=None if body is None else json.dumps(body).encode(),
+                                                   headers={"Authorization": "Bearer " + token,
+                                                            "Content-Type": "application/merge-patch+json"})
+                      for attempt in range(10):    # a new pod's first packets can be refused (k3s network policies)
+                          try:
+                              return json.load(urllib.request.urlopen(req, context=ctx, timeout=20))
+                          except urllib.error.HTTPError:
+                              raise
+                          except (urllib.error.URLError, OSError) as error:
+                              if attempt == 9:
+                                  raise
+                              print(f"API not reachable yet ({error}); retrying in 3 s", flush=True)
+                              time.sleep(3)
+
+                  now = datetime.datetime.now(datetime.timezone.utc)
+                  d = call("GET", URL)
+                  hold = (d["metadata"].get("annotations") or {}).get(HOLD)
+                  held = False
+                  if hold:
+                      try:
+                          held = datetime.datetime.fromisoformat(hold) > now
+                      except ValueError:
+                          print(f"unreadable {HOLD}={hold!r}: treated as expired")
+                      if not held:
+                          call("PATCH", URL, {"metadata": {"annotations": {HOLD: None}}})
+                          print(f"mlflow.sh up expired ({hold}): annotation removed")
+                  print(f"{now:%H:%M} UTC, mlflow.sh until {hold or '-'}: {'keep' if held else 'down'}", flush=True)
+                  if not held and d["spec"]["replicas"] > 0:
+                      call("PATCH", URL + "/scale", {"spec": {"replicas": 0}})
+                      print("mlflow -> 0", flush=True)

@@ -28,6 +28,7 @@ spec:
     - {server: https://kubernetes.default.svc, namespace: ingest}   # network policies and secrets of the project
     - {server: https://kubernetes.default.svc, namespace: ot}
     - {server: https://kubernetes.default.svc, namespace: superset}   # BI dashboards (modbus ADR-026, S3)
+    - {server: https://kubernetes.default.svc, namespace: mlflow}     # ML experiment tracking (modbus ADR-027, D3)
     - {server: https://kubernetes.default.svc, namespace: kube-system}   # chart resources the operators install there
     - {server: https://kubernetes.default.svc, namespace: ""}     # cluster-scoped resources (CRDs, namespaces, policies)
   clusterResourceWhitelist:              # exactly the cluster-wide kinds the platform installs, nothing else
