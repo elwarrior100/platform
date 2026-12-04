@@ -55,6 +55,9 @@ spec:
             - {name: MLFLOW_S3_ENDPOINT_URL, value: "http://seaweedfs.data.svc.cluster.local:8333"}
             - {name: AWS_DEFAULT_REGION, value: us-east-1}
             - {name: HOME, value: /tmp}
+            # MLflow 3 starts a job executor (worker processes for GenAI evaluation jobs) with the server: this platform
+            # has no such jobs, and with it the pod went past 768 Mi at start-up (OOMKilled, local, 2026-12-04)
+            - {name: MLFLOW_SERVER_ENABLE_JOB_EXECUTION, value: "false"}
           ports: [{name: http, containerPort: 5000}]
           readinessProbe:
             httpGet: {path: /health, port: http}
