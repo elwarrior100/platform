@@ -37,12 +37,13 @@ spec:
           image: ghcr.io/elwarrior100/mlflow:ba2f3dc2826a071fb43e79b60f5cacbc37afa246@sha256:f9c8776489d87df67f42f149fec62715efcced9c110f754b0c0289a93383f512
           command: [sh, -ec]
           # The password goes into the URI here, inside the pod, never in a manifest. The server creates or upgrades
-          # the schema of the database mlflow at start-up. --no-serve-artifacts: the UI reads the artifacts with its own
+          # the schema of the database mlflow at start-up. `+psycopg2`: SQLAlchemy 2.1 defaults to psycopg 3, which the
+          # image does not have. --no-serve-artifacts: the UI reads the artifacts with its own
           # S3 identity; the training jobs write them directly, without going through this server.
           args:
             - |
               exec mlflow server \
-                --backend-store-uri "postgresql://mlflow:${DB_PASSWORD}@postgres.data.svc.cluster.local:5432/mlflow" \
+                --backend-store-uri "postgresql+psycopg2://mlflow:${DB_PASSWORD}@postgres.data.svc.cluster.local:5432/mlflow" \
                 --default-artifact-root s3://mlflow/artifacts \
                 --no-serve-artifacts \
                 --host 0.0.0.0 --port 5000 --workers 1 \
