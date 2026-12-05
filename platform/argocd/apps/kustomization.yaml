@@ -14,4 +14,5 @@ resources:
   - secrets.yaml
   - openmetadata-dependencies.yaml
   - openmetadata.yaml
+  - superset.yaml          # modbus ADR-026 step 9: Superset on every cluster
   - ../projects

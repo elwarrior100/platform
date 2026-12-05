@@ -1,0 +1,20 @@
+# Superset (modbus ADR-026 §6, S3): its keys for this environment, from the vault. One Secret, four keys:
+#   SUPERSET_SECRET_KEY  signs sessions and encrypts the stored database passwords (scripts/vault-new-password.sh superset-superset-secret-key-oracle)
+#   ADMIN_PASSWORD       the admin login (scripts/vault-new-password.sh superset-superset-admin-oracle admin)
+#   DATABASE_PASSWORD    role superset, owner of the metadata database superset (scripts/vault-new-password.sh superset-superset-db-oracle superset)
+#   READER_PASSWORD      role superset_reader: only the gold views of serving (scripts/vault-new-password.sh superset-superset-reader-oracle superset_reader)
+# scripts/bootstrap-postgres-serving.sh sets the two database passwords on their roles.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: superset
+  namespace: superset
+spec:
+  refreshInterval: 1h
+  secretStoreRef: {kind: ClusterSecretStore, name: oci-vault}
+  target: {name: superset, creationPolicy: Orphan, deletionPolicy: Retain}
+  data:
+    - {secretKey: SUPERSET_SECRET_KEY, remoteRef: {key: superset-superset-secret-key-oracle, property: password}}
+    - {secretKey: ADMIN_PASSWORD, remoteRef: {key: superset-superset-admin-oracle, property: password}}
+    - {secretKey: DATABASE_PASSWORD, remoteRef: {key: superset-superset-db-oracle, property: password}}
+    - {secretKey: READER_PASSWORD, remoteRef: {key: superset-superset-reader-oracle, property: password}}

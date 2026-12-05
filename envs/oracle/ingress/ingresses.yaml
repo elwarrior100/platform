@@ -126,3 +126,27 @@ spec:
             pathType: Prefix
             backend:
               service: {name: openmetadata, port: {number: 8585}}
+---
+# Superset (BI dashboards, modbus ADR-026 step 9): https://superset.taila669aa.ts.net (fallback http://superset.100.108.9.15.sslip.io)
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: superset
+  namespace: superset
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: superset.100.108.9.15.sslip.io
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: {name: superset, port: {number: 8088}}
+    - host: superset.taila669aa.ts.net
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: {name: superset, port: {number: 8088}}
