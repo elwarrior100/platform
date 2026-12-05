@@ -4,7 +4,7 @@ certified_by: null
 certification_details: null
 viz_type: echarts_timeseries_bar
 params:
-  datasource: 11__table
+  datasource: 17__table
   viz_type: echarts_timeseries_bar
   time_range: No filter
   x_axis: production_date
@@ -15,11 +15,11 @@ params:
   - asset_id
   stack: Stack
   row_limit: 1000
-query_context: '{"datasource": {"id": 11, "type": "table"}, "force": false, "queries":
+query_context: '{"datasource": {"id": 17, "type": "table"}, "force": false, "queries":
   [{"metrics": ["energia_kwh"], "row_limit": 1000, "columns": [{"timeGrain": "P1D",
   "columnType": "BASE_AXIS", "sqlExpression": "production_date", "label": "production_date",
   "expressionType": "SQL"}, "asset_id"], "filters": [], "time_range": "No filter",
-  "extras": {"having": "", "where": ""}}], "form_data": {"datasource": "11__table",
+  "extras": {"having": "", "where": ""}}], "form_data": {"datasource": "17__table",
   "viz_type": "echarts_timeseries_bar", "time_range": "No filter", "x_axis": "production_date",
   "time_grain_sqla": "P1D", "metrics": ["energia_kwh"], "groupby": ["asset_id"], "stack":
   "Stack", "row_limit": 1000}, "result_format": "json", "result_type": "full"}'

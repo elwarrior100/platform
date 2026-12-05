@@ -1,0 +1,226 @@
+table_name: "Previs\xF5es do ML (por hora)"
+main_dttm_col: hour_utc
+currency_code_column: null
+description: 'ml.predictions: T1 risco de avaria (6 h) e T2 temperatura da hora seguinte
+  (modbus ADR-027 passo 8)'
+default_endpoint: null
+offset: 0
+cache_timeout: null
+catalog: serving
+schema: ml
+sql: "SELECT p.asset_id, p.hour_utc, p.task, p.score, p.threshold, p.alarm, p.signal,\
+  \ p.predicted,\n       n.current AS measured_next, p.model_version, p.provisional\n\
+  FROM ml.predictions p\nLEFT JOIN ml.predictions n ON n.task = p.task AND n.asset_id\
+  \ = p.asset_id AND n.hour_utc = p.hour_utc + interval '1 hour'"
+params: null
+template_params: null
+filter_select_enabled: true
+fetch_values_predicate: null
+extra: null
+normalize_columns: false
+always_filter_main_dttm: false
+folders: null
+uuid: 09cdb680-7c1a-53f0-8bfd-f4f2d9729404
+metrics:
+- metric_name: risco
+  verbose_name: Risco de avaria (6 h)
+  metric_type: null
+  expression: MAX(CASE WHEN task = 'T1' THEN score END)
+  description: "probabilidade de uma avaria por desgaste nas pr\xF3ximas 6 h (modelo\
+    \ T1)"
+  d3format: ',.0%'
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: limiar
+  verbose_name: Limiar de alarme
+  metric_type: null
+  expression: MAX(CASE WHEN task = 'T1' THEN threshold END)
+  description: "acima disto o modelo d\xE1 alarme (escolhido para \u2264 1 alarme\
+    \ falso por semana)"
+  d3format: ',.0%'
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: temp_prevista
+  verbose_name: "Temperatura prevista (\xB0C)"
+  metric_type: null
+  expression: AVG(CASE WHEN task = 'T2' THEN predicted END)
+  description: a temperatura que o modelo T2 previu para esta hora + 1
+  d3format: ',.1f'
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: alarmes_ml
+  verbose_name: Alarmes do ML
+  metric_type: null
+  expression: SUM(CASE WHEN task = 'T1' AND alarm THEN 1 ELSE 0 END)
+  description: horas com risco acima do limiar
+  d3format: ',d'
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: temp_medida
+  verbose_name: "Temperatura medida (\xB0C)"
+  metric_type: null
+  expression: AVG(CASE WHEN task = 'T2' THEN measured_next END)
+  description: a temperatura que depois se mediu nessa hora
+  d3format: ',.1f'
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: count
+  verbose_name: COUNT(*)
+  metric_type: count
+  expression: COUNT(*)
+  description: null
+  d3format: null
+  currency: null
+  extra: null
+  warning_text: null
+columns:
+- column_name: alarm
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: BOOLEAN
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: provisional
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: BOOLEAN
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: hour_utc
+  verbose_name: null
+  is_dttm: true
+  is_active: true
+  type: DATETIMETZ
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: measured_next
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: FLOAT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: predicted
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: FLOAT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: score
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: FLOAT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: threshold
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: FLOAT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: asset_id
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: STRING
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: model_version
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: STRING
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: signal
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: STRING
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: task
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: STRING
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+version: 1.0.0
+database_uuid: 5a821a3b-aca7-503a-ae0f-772ce1145f8f

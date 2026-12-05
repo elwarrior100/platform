@@ -1,0 +1,37 @@
+slice_name: 'Temperatura da hora seguinte: prevista e medida'
+description: null
+certified_by: null
+certification_details: null
+viz_type: echarts_timeseries_line
+params:
+  datasource: 18__table
+  viz_type: echarts_timeseries_line
+  time_range: No filter
+  x_axis: hour_utc
+  time_grain_sqla: PT1H
+  metrics:
+  - temp_prevista
+  - temp_medida
+  groupby:
+  - asset_id
+  adhoc_filters:
+  - clause: WHERE
+    expressionType: SIMPLE
+    subject: task
+    operator: ==
+    comparator: T2
+  row_limit: 5000
+query_context: '{"datasource": {"id": 18, "type": "table"}, "force": false, "queries":
+  [{"metrics": ["temp_prevista", "temp_medida"], "row_limit": 5000, "columns": [{"timeGrain":
+  "PT1H", "columnType": "BASE_AXIS", "sqlExpression": "hour_utc", "label": "hour_utc",
+  "expressionType": "SQL"}, "asset_id"], "filters": [{"col": "task", "op": "==", "val":
+  "T2"}], "time_range": "No filter", "extras": {"having": "", "where": ""}}], "form_data":
+  {"datasource": "18__table", "viz_type": "echarts_timeseries_line", "time_range":
+  "No filter", "x_axis": "hour_utc", "time_grain_sqla": "PT1H", "metrics": ["temp_prevista",
+  "temp_medida"], "groupby": ["asset_id"], "adhoc_filters": [{"clause": "WHERE", "expressionType":
+  "SIMPLE", "subject": "task", "operator": "==", "comparator": "T2"}], "row_limit":
+  5000}, "result_format": "json", "result_type": "full"}'
+cache_timeout: null
+uuid: 7c257ca2-bdf9-5b24-a580-52a73720d881
+version: 1.0.0
+dataset_uuid: 09cdb680-7c1a-53f0-8bfd-f4f2d9729404

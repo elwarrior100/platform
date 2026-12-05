@@ -1,0 +1,30 @@
+slice_name: Alarmes do ML
+description: null
+certified_by: null
+certification_details: null
+viz_type: big_number_total
+params:
+  datasource: 18__table
+  viz_type: big_number_total
+  time_range: No filter
+  metric: alarmes_ml
+  subheader: horas com risco acima do limiar
+  header_font_size: 0.4
+  adhoc_filters:
+  - clause: WHERE
+    expressionType: SIMPLE
+    subject: task
+    operator: ==
+    comparator: T1
+query_context: '{"datasource": {"id": 18, "type": "table"}, "force": false, "queries":
+  [{"metrics": ["alarmes_ml"], "columns": [], "filters": [{"col": "task", "op": "==",
+  "val": "T1"}], "time_range": "No filter", "extras": {"having": "", "where": ""}}],
+  "form_data": {"datasource": "18__table", "viz_type": "big_number_total", "time_range":
+  "No filter", "metric": "alarmes_ml", "subheader": "horas com risco acima do limiar",
+  "header_font_size": 0.4, "adhoc_filters": [{"clause": "WHERE", "expressionType":
+  "SIMPLE", "subject": "task", "operator": "==", "comparator": "T1"}]}, "result_format":
+  "json", "result_type": "full"}'
+cache_timeout: null
+uuid: 876846d9-895d-5b53-bbae-59c464e4ebd2
+version: 1.0.0
+dataset_uuid: 09cdb680-7c1a-53f0-8bfd-f4f2d9729404

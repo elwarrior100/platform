@@ -8,6 +8,7 @@ resources:
 configMapGenerator:
   - name: superset-assets
     files:
+      - charts__Alarmes_do_ML.yaml=assets/modbus/charts/Alarmes_do_ML.yaml
       - charts__COP_do_chiller.yaml=assets/modbus/charts/COP_do_chiller.yaml
       - charts__Cobertura_dos_dados.yaml=assets/modbus/charts/Cobertura_dos_dados.yaml
       - charts__Consumo_especifico_da_bomba.yaml=assets/modbus/charts/Consumo_especifico_da_bomba.yaml
@@ -15,8 +16,11 @@ configMapGenerator:
       - charts__Disponibilidade_por_dia.yaml=assets/modbus/charts/Disponibilidade_por_dia.yaml
       - charts__Energia_por_dia_e_ativo.yaml=assets/modbus/charts/Energia_por_dia_e_ativo.yaml
       - charts__Por_ativo_e_turno.yaml=assets/modbus/charts/Por_ativo_e_turno.yaml
+      - charts__Risco_de_avaria_nas_proximas_6_h.yaml=assets/modbus/charts/Risco_de_avaria_nas_proximas_6_h.yaml
+      - charts__Temperatura_da_hora_seguinte_prevista_e_medida.yaml=assets/modbus/charts/Temperatura_da_hora_seguinte_prevista_e_medida.yaml
       - dashboards__Fabrica_KPIs_executivos.yaml=assets/modbus/dashboards/Fabrica_KPIs_executivos.yaml
       - databases__Gold_serving.yaml=assets/modbus/databases/Gold_serving.yaml
       - datasets__Gold_serving__KPIs_por_ativo_e_dia.yaml=assets/modbus/datasets/Gold_serving/KPIs_por_ativo_e_dia.yaml
       - datasets__Gold_serving__KPIs_por_ativo_e_turno.yaml=assets/modbus/datasets/Gold_serving/KPIs_por_ativo_e_turno.yaml
+      - datasets__Gold_serving__Previsoes_do_ML_por_hora.yaml=assets/modbus/datasets/Gold_serving/Previsoes_do_ML_por_hora.yaml
       - metadata.yaml=assets/modbus/metadata.yaml

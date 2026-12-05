@@ -4,16 +4,16 @@ certified_by: null
 certification_details: null
 viz_type: big_number_total
 params:
-  datasource: 11__table
+  datasource: 17__table
   viz_type: big_number_total
   time_range: No filter
   metric: disponibilidade
   subheader: "todos os ativos, per\xEDodo escolhido"
   header_font_size: 0.4
   adhoc_filters: []
-query_context: '{"datasource": {"id": 11, "type": "table"}, "force": false, "queries":
+query_context: '{"datasource": {"id": 17, "type": "table"}, "force": false, "queries":
   [{"metrics": ["disponibilidade"], "columns": [], "filters": [], "time_range": "No
-  filter", "extras": {"having": "", "where": ""}}], "form_data": {"datasource": "11__table",
+  filter", "extras": {"having": "", "where": ""}}], "form_data": {"datasource": "17__table",
   "viz_type": "big_number_total", "time_range": "No filter", "metric": "disponibilidade",
   "subheader": "todos os ativos, per\u00edodo escolhido", "header_font_size": 0.4,
   "adhoc_filters": []}, "result_format": "json", "result_type": "full"}'

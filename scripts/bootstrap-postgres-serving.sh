@@ -35,6 +35,8 @@ SELECT 'GRANT CONNECT ON DATABASE ingest TO grafana_live'
 \connect serving
 CREATE SCHEMA IF NOT EXISTS gold AUTHORIZATION serving;
 CREATE SCHEMA IF NOT EXISTS quality AUTHORIZATION serving;
+-- modbus ADR-027 step 8: the hourly ML predictions (ml.predictions, written by the ml_hourly DAG as serving)
+CREATE SCHEMA IF NOT EXISTS ml AUTHORIZATION serving;
 -- each run of tests/phase7/run.sh (modbus) adds a row here through `kubectl exec ... psql -U postgres`; Grafana only reads
 CREATE TABLE IF NOT EXISTS quality.latency_runs (
     measured_at TIMESTAMPTZ NOT NULL DEFAULT now(), env TEXT NOT NULL, via TEXT NOT NULL, runs INTEGER NOT NULL,
@@ -48,7 +50,8 @@ SQL
 echo "database and user serving ready (with the schemas gold and quality and the grafana_serving reader)"
 
 # Superset (modbus ADR-026, S3), only where it is installed (the Secret superset/superset exists): its metadata database
-# "superset" (owner role superset) and the reader superset_reader, which sees ONLY the gold views (never "serving",
+# "superset" (owner role superset) and the reader superset_reader, which sees ONLY the gold views and the ML predictions
+# (schema ml, modbus ADR-027 step 8) (never "serving",
 # where the release copies live, nor "quality"): statement_timeout 30s (a dashboard query, not a report), at most 3
 # connections. The database superset is closed to PUBLIC like the others.
 if kubectl -n superset get secret superset >/dev/null 2>&1; then
@@ -64,10 +67,10 @@ ALTER ROLE superset_reader CONNECTION LIMIT 3;
 REVOKE CONNECT, TEMPORARY ON DATABASE superset FROM PUBLIC;
 GRANT CONNECT ON DATABASE serving TO superset_reader;
 \connect serving
-GRANT USAGE ON SCHEMA gold TO superset_reader;
-GRANT SELECT ON ALL TABLES IN SCHEMA gold TO superset_reader;
-ALTER DEFAULT PRIVILEGES FOR ROLE serving IN SCHEMA gold GRANT SELECT ON TABLES TO superset_reader;
+GRANT USAGE ON SCHEMA gold, ml TO superset_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA gold, ml TO superset_reader;
+ALTER DEFAULT PRIVILEGES FOR ROLE serving IN SCHEMA gold, ml GRANT SELECT ON TABLES TO superset_reader;
 SQL
   } | kubectl -n data exec -i postgres-0 -- sh -c 'read PW; psql -v ON_ERROR_STOP=1 -q -U postgres -d postgres -v pw="$PW" -f -'
-  echo "database superset and the reader superset_reader (schema gold only) ready"
+  echo "database superset and the reader superset_reader (schemas gold and ml only) ready"
 fi

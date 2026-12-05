@@ -65,6 +65,27 @@ DATASETS = {
 }
 
 
+# ---- the ML predictions (modbus ADR-027 step 8): one row per asset, closed hour and task, written every hour ---------
+ML_DATASET = "Previsões do ML (por hora)"
+# T2 predicts the NEXT hour: the measured value is the `current` of the T2 row of the next hour (a self-join)
+ML_SQL = """SELECT p.asset_id, p.hour_utc, p.task, p.score, p.threshold, p.alarm, p.signal, p.predicted,
+       n.current AS measured_next, p.model_version, p.provisional
+FROM ml.predictions p
+LEFT JOIN ml.predictions n ON n.task = p.task AND n.asset_id = p.asset_id AND n.hour_utc = p.hour_utc + interval '1 hour'"""
+ML_METRICS = {
+    "risco": ("Risco de avaria (6 h)", "MAX(CASE WHEN task = 'T1' THEN score END)",
+              "probabilidade de uma avaria por desgaste nas próximas 6 h (modelo T1)", ",.0%"),
+    "limiar": ("Limiar de alarme", "MAX(CASE WHEN task = 'T1' THEN threshold END)",
+               "acima disto o modelo dá alarme (escolhido para ≤ 1 alarme falso por semana)", ",.0%"),
+    "alarmes_ml": ("Alarmes do ML", "SUM(CASE WHEN task = 'T1' AND alarm THEN 1 ELSE 0 END)",
+                   "horas com risco acima do limiar", ",d"),
+    "temp_prevista": ("Temperatura prevista (°C)", "AVG(CASE WHEN task = 'T2' THEN predicted END)",
+                      "a temperatura que o modelo T2 previu para esta hora + 1", ",.1f"),
+    "temp_medida": ("Temperatura medida (°C)", "AVG(CASE WHEN task = 'T2' THEN measured_next END)",
+                    "a temperatura que depois se mediu nessa hora", ",.1f"),
+}
+
+
 def dataset_sql(view: str) -> str:
     return (f"SELECT k.*, a.asset_type\nFROM gold.{view} k\n"
             f"JOIN gold.dim_asset a ON a.release = k.release AND a.asset_id = k.asset_id")
@@ -133,6 +154,22 @@ def build(s: Superset) -> int:
                {"main_dttm_col": "production_date", "description": f"gold.{view} com o tipo de ativo (ADR-026 §1.1)",
                 "columns": cols, "metrics": metrics})
         ds_ids[key] = ds
+    old = s.find("dataset", "table_name", ML_DATASET)
+    if old:
+        for c in s.call("GET", f"/api/v1/dataset/{old}/related_objects")["charts"]["result"]:
+            s.call("DELETE", f"/api/v1/chart/{c['id']}")
+        s.call("DELETE", f"/api/v1/dataset/{old}")
+    ds = s.call("POST", "/api/v1/dataset/", {"database": db, "schema": "ml", "table_name": ML_DATASET, "sql": ML_SQL})["id"]
+    s.call("PUT", f"/api/v1/dataset/{ds}/refresh")
+    cur = s.call("GET", f"/api/v1/dataset/{ds}")["result"]
+    cols = [{k: c[k] for k in ("id", "column_name")} | {"is_dttm": c["column_name"] == "hour_utc"} for c in cur["columns"]]
+    metrics = [{"metric_name": m, "verbose_name": v, "expression": e, "description": d, "d3format": f}
+               for m, (v, e, d, f) in ML_METRICS.items()]
+    s.call("PUT", f"/api/v1/dataset/{ds}?override_columns=true",
+           {"main_dttm_col": "hour_utc", "description": "ml.predictions: T1 risco de avaria (6 h) e T2 temperatura "
+                                                       "da hora seguinte (modbus ADR-027 passo 8)",
+            "columns": cols, "metrics": metrics})
+    ds_ids["ml"] = ds
     return ds_ids
 
 
@@ -146,7 +183,7 @@ def query_context(ds: int, viz: str, form: dict) -> dict:
         q = {"metrics": form["metrics"], "columns": form["groupby"], "orderby": [], "row_limit": form["row_limit"]}
     else:                                       # bars per day and asset
         q = {"metrics": form["metrics"], "row_limit": form["row_limit"],
-             "columns": [{"timeGrain": "P1D", "columnType": "BASE_AXIS", "sqlExpression": form["x_axis"],
+             "columns": [{"timeGrain": form.get("time_grain_sqla", "P1D"), "columnType": "BASE_AXIS", "sqlExpression": form["x_axis"],
                           "label": form["x_axis"], "expressionType": "SQL"}] + form["groupby"]}
     q.update({"filters": filters, "time_range": "No filter", "extras": {"having": "", "where": ""}})
     return {"datasource": {"id": ds, "type": "table"}, "force": False, "queries": [q], "form_data": form,
@@ -187,7 +224,19 @@ def charts_and_dashboard(s, ds):
             "x_axis": "production_date", "time_grain_sqla": "P1D", "metrics": ["energia_kwh"], "groupby": ["asset_id"],
             "stack": "Stack", "row_limit": 1000}),
     }
-    rows = [["disp", "kwh", "cop", "cob"], ["turno"], ["dia", "energia"]]
+    ml = ds["ml"]
+    t1 = [{"clause": "WHERE", "expressionType": "SIMPLE", "subject": "task", "operator": "==", "comparator": "T1"}]
+    t2 = [{"clause": "WHERE", "expressionType": "SIMPLE", "subject": "task", "operator": "==", "comparator": "T2"}]
+    c.update({
+        "risco": chart_("Risco de avaria nas próximas 6 h", ml, "echarts_timeseries_line", {
+            "x_axis": "hour_utc", "time_grain_sqla": "PT1H", "metrics": ["risco"], "groupby": ["asset_id"],
+            "adhoc_filters": t1, "y_axis_format": ",.0%", "row_limit": 5000}),
+        "alarmes": chart_("Alarmes do ML", ml, "big_number_total", big("alarmes_ml", "horas com risco acima do limiar", t1)),
+        "temp": chart_("Temperatura da hora seguinte: prevista e medida", ml, "echarts_timeseries_line", {
+            "x_axis": "hour_utc", "time_grain_sqla": "PT1H", "metrics": ["temp_prevista", "temp_medida"],
+            "groupby": ["asset_id"], "adhoc_filters": t2, "row_limit": 5000}),
+    })
+    rows = [["disp", "kwh", "cop", "cob"], ["turno"], ["dia", "energia"], ["nota_ml"], ["risco", "alarmes"], ["temp"]]
     pos = {"DASHBOARD_VERSION_KEY": "v2", "ROOT_ID": {"type": "ROOT", "id": "ROOT_ID", "children": ["GRID_ID"]},
            "GRID_ID": {"type": "GRID", "id": "GRID_ID", "children": [], "parents": ["ROOT_ID"]}}
     for i, row in enumerate(rows):
@@ -196,10 +245,17 @@ def charts_and_dashboard(s, ds):
         pos[rid] = {"type": "ROW", "id": rid, "children": [], "parents": ["ROOT_ID", "GRID_ID"],
                     "meta": {"background": "BACKGROUND_TRANSPARENT"}}
         for key in row:
+            if key == "nota_ml":                     # a note, not a chart: what these predictions are worth today
+                pos[rid]["children"].append("MARKDOWN-nota_ml")
+                pos["MARKDOWN-nota_ml"] = {"type": "MARKDOWN", "id": "MARKDOWN-nota_ml", "children": [],
+                                           "parents": ["ROOT_ID", "GRID_ID", rid],
+                                           "meta": {"width": 12, "height": 18, "code": ML_NOTE}}
+                continue
             cid = f"CHART-{key}"
             pos[rid]["children"].append(cid)
             pos[cid] = {"type": "CHART", "id": cid, "children": [], "parents": ["ROOT_ID", "GRID_ID", rid],
-                        "meta": {"chartId": c[key], "width": 12 // len(row), "height": 50 if key != "turno" else 70}}
+                        "meta": {"chartId": c[key], "width": (8 if key == "risco" else 4) if row == ["risco", "alarmes"]
+                                 else 12 // len(row), "height": 50 if key != "turno" else 70}}
     sel = lambda fid, name, col, dsid: {
         "id": fid, "name": name, "filterType": "filter_select", "type": "NATIVE_FILTER", "description": "",
         "targets": [{"datasetId": dsid, "column": {"name": col}}], "controlValues": {"multiSelect": True,
@@ -218,6 +274,13 @@ def charts_and_dashboard(s, ds):
             "cross_filters_enabled": True}
     s.call("PUT", f"/api/v1/dashboard/{dash}", {"position_json": json.dumps(pos), "json_metadata": json.dumps(meta)})
     return dash
+
+
+ML_NOTE = """### Previsões do ML (em validação)
+**Risco de avaria nas próximas 6 h** (modelo T1) e **temperatura da hora seguinte** (modelo T2), calculados de hora a
+hora (modbus ADR-027). Passaram no histórico de validação, mas **até o simulador ao vivo ter carga variável e avarias
+agendadas (passo 9) o risco fica perto de 0 e não quer dizer nada**: o modelo aprendeu um mundo que o ao vivo ainda
+não tem. Antes de confiar nestes números, ver a validação ao vivo (passo 10)."""
 
 
 def write_kustomization() -> None:

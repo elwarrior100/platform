@@ -4,7 +4,7 @@ certified_by: null
 certification_details: null
 viz_type: table
 params:
-  datasource: 10__table
+  datasource: 16__table
   viz_type: table
   time_range: No filter
   query_mode: aggregate
@@ -26,12 +26,12 @@ params:
   order_desc: false
   row_limit: 100
   table_timestamp_format: '%Y-%m-%d'
-query_context: '{"datasource": {"id": 10, "type": "table"}, "force": false, "queries":
+query_context: '{"datasource": {"id": 16, "type": "table"}, "force": false, "queries":
   [{"metrics": ["disponibilidade", "avarias", "mtbf_h", "mttr_h", "energia_kwh", "kwh_m3",
   "cop", "rendimento", "alarmes_24h", "cobertura", "dias_incompletos"], "columns":
   ["asset_id", "shift"], "orderby": [], "row_limit": 100, "filters": [], "time_range":
   "No filter", "extras": {"having": "", "where": ""}}], "form_data": {"datasource":
-  "10__table", "viz_type": "table", "time_range": "No filter", "query_mode": "aggregate",
+  "16__table", "viz_type": "table", "time_range": "No filter", "query_mode": "aggregate",
   "groupby": ["asset_id", "shift"], "metrics": ["disponibilidade", "avarias", "mtbf_h",
   "mttr_h", "energia_kwh", "kwh_m3", "cop", "rendimento", "alarmes_24h", "cobertura",
   "dias_incompletos"], "order_desc": false, "row_limit": 100, "table_timestamp_format":
