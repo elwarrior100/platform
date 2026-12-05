@@ -49,7 +49,7 @@ spec:
     spec:
       containers:
         - name: simulator
-          image: ghcr.io/elwarrior100/modbus-ot-edge:2ef02381a5cb1cd79c9544c347ed48016afbced5
+          image: ghcr.io/elwarrior100/modbus-ot-edge:40f5a614cf2a142fba827d54958b022eaaa25b22
           imagePullPolicy: IfNotPresent
           env:
             - name: SCENARIOS_FILE
@@ -59,7 +59,13 @@ spec:
             - name: PLAN
               value: builtin
             - name: TRIP_RATE_PER_DAY
+              value: "0.15"            # the ML history's rate (modbus ADR-027 step 9; was 1 per day)
+            # the world the ML models were trained in (modbus ADR-027 step 9): variable load and weather, and rare
+            # drift / wear / sensor_bias with the history's spacing; what is injected is served at GET :8080/truth
+            - name: VARIABLE
               value: "1"
+            - name: RANDOM_FAULTS
+              value: "drift=1,wear=1,sensor_bias=1"
           ports:
             - containerPort: 5020
             - containerPort: 8080
