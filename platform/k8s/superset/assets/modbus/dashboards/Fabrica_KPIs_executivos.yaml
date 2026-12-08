@@ -23,7 +23,6 @@ position:
     - ROW-3
     - ROW-4
     - ROW-5
-    - ROW-N-EGEBXZBK
     parents:
     - ROOT_ID
   ROW-0:
@@ -49,6 +48,7 @@ position:
     - ROW-0
     meta:
       chartId: 51
+      uuid: a5328e61-c03c-5143-9e6c-a9c3627adfbb
       width: 3
       height: 50
   CHART-kwh:
@@ -61,6 +61,7 @@ position:
     - ROW-0
     meta:
       chartId: 52
+      uuid: a120a0a3-d54b-5ef7-b42d-bbde0700c99e
       width: 3
       height: 50
   CHART-cop:
@@ -73,6 +74,7 @@ position:
     - ROW-0
     meta:
       chartId: 53
+      uuid: 86084e40-9a26-5a00-9729-a89f5f4229ce
       width: 3
       height: 50
   CHART-cob:
@@ -85,6 +87,7 @@ position:
     - ROW-0
     meta:
       chartId: 54
+      uuid: 0f98e193-38ab-5f5e-b649-b025f05a2499
       width: 3
       height: 50
   ROW-1:
@@ -107,6 +110,7 @@ position:
     - ROW-1
     meta:
       chartId: 55
+      uuid: d8ec1ec6-2348-5fa7-83af-02b1d9246993
       width: 12
       height: 70
   ROW-2:
@@ -130,6 +134,7 @@ position:
     - ROW-2
     meta:
       chartId: 56
+      uuid: 750512e3-7c9b-5bfe-9dd5-aa9880ea434f
       width: 6
       height: 50
   CHART-energia:
@@ -142,6 +147,7 @@ position:
     - ROW-2
     meta:
       chartId: 57
+      uuid: 996f4591-41d8-55fc-a8d6-77938017652d
       width: 6
       height: 50
   ROW-3:
@@ -193,6 +199,7 @@ position:
     - ROW-4
     meta:
       chartId: 58
+      uuid: d1963818-e8d8-5cbe-937d-b345a103cd5a
       width: 8
       height: 50
   CHART-alarmes:
@@ -205,6 +212,7 @@ position:
     - ROW-4
     meta:
       chartId: 59
+      uuid: 876846d9-895d-5b53-bbae-59c464e4ebd2
       width: 4
       height: 50
   ROW-5:
@@ -227,168 +235,9 @@ position:
     - ROW-5
     meta:
       chartId: 60
+      uuid: 7c257ca2-bdf9-5b24-a580-52a73720d881
       width: 12
       height: 50
-  ROW-N-EGEBXZBK:
-    children:
-    - CHART-LDLW3L2V
-    - CHART-C6QSNB0D
-    - CHART-HLVUSV7T
-    - CHART-X55ZOQ9S
-    - CHART-NHI74I02
-    - CHART-9PHHHUKS
-    - CHART-SU6W20T2
-    - CHART-FGDW7F5C
-    - CHART-W9VIX9VG
-    - CHART-EIG7FHUN
-    id: ROW-N-EGEBXZBK
-    meta:
-      '0': ROOT_ID
-      background: BACKGROUND_TRANSPARENT
-    type: ROW
-    parents:
-    - ROOT_ID
-    - GRID_ID
-  CHART-LDLW3L2V:
-    children: []
-    id: CHART-LDLW3L2V
-    meta:
-      chartId: 57
-      height: 50
-      sliceName: Energia por dia e ativo
-      uuid: 996f4591-41d8-55fc-a8d6-77938017652d
-      width: 4
-    type: CHART
-    parents:
-    - ROOT_ID
-    - GRID_ID
-    - ROW-N-EGEBXZBK
-  CHART-C6QSNB0D:
-    children: []
-    id: CHART-C6QSNB0D
-    meta:
-      chartId: 55
-      height: 50
-      sliceName: Por ativo e turno
-      uuid: d8ec1ec6-2348-5fa7-83af-02b1d9246993
-      width: 4
-    type: CHART
-    parents:
-    - ROOT_ID
-    - GRID_ID
-    - ROW-N-EGEBXZBK
-  CHART-HLVUSV7T:
-    children: []
-    id: CHART-HLVUSV7T
-    meta:
-      chartId: 54
-      height: 50
-      sliceName: Cobertura dos dados
-      uuid: 0f98e193-38ab-5f5e-b649-b025f05a2499
-      width: 4
-    type: CHART
-    parents:
-    - ROOT_ID
-    - GRID_ID
-    - ROW-N-EGEBXZBK
-  CHART-X55ZOQ9S:
-    children: []
-    id: CHART-X55ZOQ9S
-    meta:
-      chartId: 60
-      height: 50
-      sliceName: 'Temperatura da hora seguinte: prevista e medida'
-      uuid: 7c257ca2-bdf9-5b24-a580-52a73720d881
-      width: 4
-    type: CHART
-    parents:
-    - ROOT_ID
-    - GRID_ID
-    - ROW-N-EGEBXZBK
-  CHART-NHI74I02:
-    children: []
-    id: CHART-NHI74I02
-    meta:
-      chartId: 53
-      height: 50
-      sliceName: COP do chiller
-      uuid: 86084e40-9a26-5a00-9729-a89f5f4229ce
-      width: 4
-    type: CHART
-    parents:
-    - ROOT_ID
-    - GRID_ID
-    - ROW-N-EGEBXZBK
-  CHART-9PHHHUKS:
-    children: []
-    id: CHART-9PHHHUKS
-    meta:
-      chartId: 58
-      height: 50
-      sliceName: "Risco de avaria nas pr\xF3ximas 6 h"
-      uuid: d1963818-e8d8-5cbe-937d-b345a103cd5a
-      width: 4
-    type: CHART
-    parents:
-    - ROOT_ID
-    - GRID_ID
-    - ROW-N-EGEBXZBK
-  CHART-SU6W20T2:
-    children: []
-    id: CHART-SU6W20T2
-    meta:
-      chartId: 52
-      height: 50
-      sliceName: "Consumo espec\xEDfico da bomba"
-      uuid: a120a0a3-d54b-5ef7-b42d-bbde0700c99e
-      width: 4
-    type: CHART
-    parents:
-    - ROOT_ID
-    - GRID_ID
-    - ROW-N-EGEBXZBK
-  CHART-FGDW7F5C:
-    children: []
-    id: CHART-FGDW7F5C
-    meta:
-      chartId: 56
-      height: 50
-      sliceName: Disponibilidade por dia
-      uuid: 750512e3-7c9b-5bfe-9dd5-aa9880ea434f
-      width: 4
-    type: CHART
-    parents:
-    - ROOT_ID
-    - GRID_ID
-    - ROW-N-EGEBXZBK
-  CHART-W9VIX9VG:
-    children: []
-    id: CHART-W9VIX9VG
-    meta:
-      chartId: 51
-      height: 50
-      sliceName: Disponibilidade
-      uuid: a5328e61-c03c-5143-9e6c-a9c3627adfbb
-      width: 4
-    type: CHART
-    parents:
-    - ROOT_ID
-    - GRID_ID
-    - ROW-N-EGEBXZBK
-  CHART-EIG7FHUN:
-    children: []
-    id: CHART-EIG7FHUN
-    meta:
-      chartId: 59
-      height: 50
-      sliceName: Alarmes do ML
-      uuid: 876846d9-895d-5b53-bbae-59c464e4ebd2
-      width: 4
-    type: CHART
-    parents:
-    - ROOT_ID
-    - GRID_ID
-    - ROW-N-EGEBXZBK
 metadata:
   native_filter_configuration:
   - id: NATIVE_FILTER-periodo

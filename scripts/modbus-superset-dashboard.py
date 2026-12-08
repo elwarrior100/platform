@@ -18,12 +18,14 @@ import base64
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid as uuidlib
 import zipfile
 from http.cookiejar import CookieJar
 from pathlib import Path
@@ -297,6 +299,47 @@ def write_kustomization() -> None:
     (OUT.parent.parent / "kustomization.yaml").write_text("\n".join(lines) + "\n")
 
 
+def pin_chart_uuids(text: str) -> str:
+    """Fixes the layout of an exported dashboard YAML so it imports right in ANOTHER Superset.
+
+    The layout built above points at each chart only by its numeric id in this Superset (meta.chartId), which means
+    nothing elsewhere. The export, not finding a uuid in those boxes, appends every chart once more in an extra row
+    (ROW-N-<random>), this time with meta.uuid; the importer re-points only boxes with a uuid, so in another cluster
+    the real boxes show "There is no chart definition" and the charts sit in that extra row at the end. Here: learn
+    chartId -> uuid from the extra row, delete it, and put the uuid in the real boxes."""
+    lines = text.split("\n")
+    start = lines.index("position:") + 1
+    end = next(k for k in range(start, len(lines)) if lines[k] and not lines[k].startswith(" "))
+    blocks, key = {}, None                                 # top-level keys of position: "  KEY:" -> its lines
+    for ln in lines[start:end]:
+        if m := re.match(r"^  ([^\s:]+):", ln):
+            key = m.group(1)
+            blocks[key] = []
+        blocks[key].append(ln)
+    extra = [k for k in blocks if k.startswith("ROW-N-")]
+    drop = set(extra)
+    chart_uuid = {}
+    for row in extra:
+        for child in re.findall(r"^    - (CHART-\S+)$", "\n".join(blocks[row]), re.M):
+            body = "\n".join(blocks[child])
+            chart_uuid[re.search(r"chartId: (\d+)", body).group(1)] = re.search(r"uuid: (\S+)", body).group(1)
+            drop.add(child)
+    out = []
+    for k, b in blocks.items():
+        if k in drop:
+            continue
+        for ln in b:
+            if re.match(r"^    - ROW-N-\S+$", ln):
+                continue
+            out.append(ln)
+            m = re.match(r"^(\s+)chartId: (\d+)$", ln)
+            if m and not any("uuid:" in x for x in b):
+                if m.group(2) not in chart_uuid:
+                    raise SystemExit(f"layout box {k}: no uuid known for chartId {m.group(2)}")
+                out.append(f"{m.group(1)}uuid: {chart_uuid[m.group(2)]}")
+    return "\n".join(lines[:start] + out + lines[end:])
+
+
 def export(s, dashboard_id: int) -> None:
     q = urllib.parse.quote(f"!({dashboard_id})")
     data = s.call("GET", f"/api/v1/dashboard/export/?q={q}", raw=True)
@@ -309,8 +352,6 @@ def export(s, dashboard_id: int) -> None:
             (OUT / rel).write_bytes(z.read(name))
     # stable files and identities: no ids in file names, and every uuid derived from the object's kind and name, so a
     # rebuild produces the same uuids and the import (which matches by uuid) updates the objects instead of adding new
-    import re
-    import uuid as uuidlib
     ns = uuidlib.UUID("6f3c1d2e-8a4b-4c5d-9e6f-0a1b2c3d4e5f")
     mapping = {}
     for f in sorted(OUT.rglob("*.yaml")):
@@ -325,6 +366,8 @@ def export(s, dashboard_id: int) -> None:
             text = text.replace(old_id, new_id)
         f.unlink()
         (f.parent / re.sub(r"_\d+\.yaml$", ".yaml", f.name)).write_text(text)
+    for f in (OUT / "dashboards").glob("*.yaml"):               # charts by uuid in the layout (see pin_chart_uuids)
+        f.write_text(pin_chart_uuids(f.read_text()))
     # the dashboard export says "type: Dashboard"; the asset importer the Job uses (it overwrites everything and takes
     # the passwords apart) only accepts "type: assets". The timestamp is dropped so an unchanged export is no git diff.
     (OUT / "metadata.yaml").write_text("version: 1.0.0\ntype: assets\n")
