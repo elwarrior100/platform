@@ -23,6 +23,10 @@ spec:
     automated:
       prune: false          # data: a manifest deleted from git must not delete the database
       selfHeal: true
+    # a fresh cluster waits ~1 h for images and the External Secrets webhook: keep retrying (ADR-028)
+    retry:
+      limit: 15
+      backoff: {duration: 30s, factor: 2, maxDuration: 10m}
     syncOptions:
       - RespectIgnoreDifferences=true
   ignoreDifferences:
