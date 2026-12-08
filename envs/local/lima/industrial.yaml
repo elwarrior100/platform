@@ -5,3 +5,8 @@ vmType: vz
 cpus: 8
 memory: 16GiB
 disk: 150GiB
+# The k3s version, the same as Oracle's (envs/oracle/bootstrap-vm.sh): the template installs the newest otherwise, so a
+# VM rebuilt from scratch (modbus ADR-028) would run another Kubernetes than the one it is meant to mirror. The k3s
+# installer reads INSTALL_K3S_VERSION; Lima passes `env` to the provisioning scripts.
+env:
+  INSTALL_K3S_VERSION: v1.36.5+k3s1

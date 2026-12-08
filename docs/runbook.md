@@ -86,12 +86,19 @@ Order matters; every step is from the repositories, the vault and Object Storage
    `export KUBECONFIG=~/.kube/oracle.yaml` for EVERY step below (the scripts default to the local cluster).
 4. `./scripts/install-argocd.sh`, `kubectl apply -f envs/oracle/root-app.yaml`, `./scripts/wait-secrets.sh` (the
    External Secrets Operator reads the vault with the new instance principal).
-5. `./scripts/bootstrap-postgres-ingest.sh` and `./scripts/bootstrap-postgres-serving.sh`; restore the databases from the newest COMPLETE dump (`_COMPLETE`):
-   `globals.sql` first (roles), then `pg_restore --create -d postgres` per database (`--create`: the databases do not
-   exist yet), then restart lakeFS, Airflow, OpenMetadata.
-6. Restore the lake objects (section "Restore the lake"), BEFORE starting the writer.
-7. `./scripts/install-airflow.sh` / `install-openmetadata.sh` only if their applications are not healthy; then the
-   writer and the DAGs. Check every alarm returns to OK.
+5. **`./scripts/restore-mode.sh on` at once**, before anything writes: every app has selfHeal and the DAGs start
+   unpaused, so on a new cluster Airflow and the writer would fill an empty lake before the restore (modbus ADR-028).
+   It pauses Argo CD's auto-sync (the root app first) and scales to 0 the writer, the collector, Airflow's scheduler
+   and DAG processor, lakeFS, Superset and OpenMetadata.
+6. Download the newest COMPLETE dump set (`_COMPLETE`) from `platform-backups` into a folder, then
+   `./scripts/restore-databases.sh <folder>`: roles from `globals.sql` (skipping `postgres` and the ones that exist),
+   each database dropped `WITH (FORCE)` and recreated by `pg_restore --create`, then the `bootstrap-postgres-*`
+   scripts again (this environment's passwords; the TimescaleDB extension and the `live` schema, which the dumps leave
+   out). The old order (bootstrap first, then `pg_restore --create`) failed: the databases already existed.
+7. Restore the lake objects (section "Restore the lake").
+8. `./scripts/restore-mode.sh off`: the root app re-applies everything from git and each app scales back up.
+   `./scripts/install-airflow.sh` / `install-openmetadata.sh` only if their applications are not healthy. Check every
+   alarm returns to OK.
 Cost traps in a rebuild (zero cost: check each before `terraform apply`):
 - The lost VM's boot volume is KEPT by default when an instance is terminated in the console. Old 100 GB + new 100 GB
   is exactly the free 200 GB, with no room left: delete the orphan (or reuse it as the new boot volume, or restore
@@ -135,7 +142,7 @@ The instance-metadata call (`169.254.169.254`, for the compartment and region) r
 It is drilled every day at 04:15 UTC (`ops/lake-restore-drill`: rebuilds lakeFS from the newest dump and the object
 copy inside one throw-away pod, compares the MD5 of every object on `main`; alarm after 2 days without a pass).
 Run it now, without touching anything live: `KUBECONFIG=~/.kube/oracle.yaml ./scripts/lake-restore-test.sh`. The real restore:
-1. Stop writers: scale `ingest/writer` and pause the Airflow DAGs.
+1. Stop writers: `./scripts/restore-mode.sh on` (pauses Argo CD, so the scale-downs stay; `off` at the end).
 2. Objects: the copy is in bundles (ADR-016), not object by object. Take the first catalog in
    `platform-lake-backup/catalog/` written AFTER the dump you restore (the drill uses the newest, always after the
    02:30 dump); its second column lists the bundles; `rclone cat` each bundle `| tar -xz` into a staging volume, then
@@ -144,15 +151,17 @@ Run it now, without touching anything live: `KUBECONFIG=~/.kube/oracle.yaml ./sc
    `backup` namespace labelled `app: lake-sync` (SeaweedFS only accepts the lake copy and lakeFS), with the admin key
    of `data-seaweedfs-auth` in a temporary Secret deleted afterwards (the backup key is read-only). Size the staging
    volume at about the size of the lake (the drill uses 20 Gi).
-3. Metadata: restore the `lakefs` database from the newest complete dump (see below), then restart lakeFS.
-4. Check: list `main` in lakeFS and read a bronze and a silver file; reconcile the spool (project: tests/phase3/run.sh).
+3. Metadata: `./scripts/restore-databases.sh <folder> lakefs` from the newest complete dump (see below).
+4. `./scripts/restore-mode.sh off`. Check: list `main` in lakeFS and read a bronze and a silver file; reconcile the spool
+   (project: tests/phase3/run.sh).
 
 ## Restore a database
 - Backups: `platform-backups/<date>/<HHMMSS>/` in Object Storage (one prefix per run, nightly, kept 7 days); a run
   is complete only if it has `_COMPLETE` (written last). The lake objects are copied nightly to `platform-lake-backup`. Prove they restore at any time:
   `./scripts/pg-restore-test.sh` (restores into scratch databases and compares row counts).
-- Real restore: scale the application to 0, `pg_restore --clean -d <db>` from the dump (same image as Postgres),
-  scale back up.
+- Real restore: `./scripts/restore-mode.sh on` (a plain `kubectl scale` is undone by Argo CD's selfHeal within
+  minutes), `./scripts/restore-databases.sh <folder> <db>` (one database: dropped WITH FORCE, recreated from its
+  dump, then the bootstrap scripts), `./scripts/restore-mode.sh off`.
 
 ## A password must change
 1. New version of the secret in the OCI Vault (console, or `oci vault secret update-base64`).
