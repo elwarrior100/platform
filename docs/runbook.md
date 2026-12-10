@@ -247,6 +247,68 @@ The steps below are how the first sweep was done (and how to sweep by hand after
 3. Once that went well, set `GC_SWEEP: "true"` in `envs/oracle/lakefs-gc/gc.yaml` (weekly mark and sweep).
 GC retention (15 days, `scripts/lakefs-repo.sh`) must stay >= the dump lifecycle (7 days): CI checks it.
 
+## Yearly lakeFS repository rotation (every 1 January; modbus ADR-021)
+Why: lakeFS keeps every commit's metadata forever and the Sunday GC reads every commit, so one repository grows
+without limit (~1.8 GB of metadata a year, the GC towards its 3 h deadline). Each year starts a NEW repository in its
+OWN bucket (`industrial-lake-<year>` in `lake-<year>`) with the state of the old main; the old one stays 30 days
+read-only, then is deleted. First real one: **1-1-2027** (`industrial-lake` -> `industrial-lake-2027`, `lake` -> `lake-2027`).
+Drilled on the local cluster on 2026-12-09 (times and output in modbus ADR-021, "Ensaio no local").
+
+**Reminder.** Early December: put "lakeFS rotation, runbook" in the calendar for 1 January and do the December steps.
+
+**In December (once, before the day).**
+1. The name lives in ONE place per environment: `envs/<env>/lake/lake.env` (ConfigMap `lake-repository` in ingest,
+   airflow, data, ops, backup; app `lake-config`). CI (`scripts/check-lake-name.sh`) fails if it is written elsewhere.
+   Check on Oracle that every component reads it:
+   `kubectl -n ingest exec deploy/writer -- printenv LAKEFS_REPOSITORY` and, in an Airflow task log, the same variable;
+   `kubectl get cm -A -l platform/lake-config=true` (5 ConfigMaps on Oracle).
+2. The lake copy's read-only SeaweedFS key must read the new bucket too (restarts SeaweedFS: not on the day):
+   `./scripts/seaweedfs-lake-reader.sh lake lake-2027`, then `KUBECONFIG=~/.kube/oracle.yaml ./scripts/seaweedfs-lake-reader.sh --apply`.
+3. Dry run on Oracle, to see the real numbers (nothing changes):
+   `KUBECONFIG=~/.kube/oracle.yaml ./scripts/lakefs-rotate.sh rotate industrial-lake industrial-lake-2027 lake-2027`
+   It prints the size of main and of the bucket (`_lakefs/` = metadata), free disk, and the date of the newest FULL
+   bundle of the old bucket's copy (a few Object Storage read requests).
+
+**On the day (~30 min of work, ~5 min without writes to the lake; the collector keeps the spool).**
+1. Dry run again (step 3 above). If it says **REFUSED: within 2 days of a full bundle** (the weekly full of `lake` fell
+   on 30 or 31-12): either wait 1-2 days, or go on with `--accept-full-overlap` and, once the new copy has its full
+   verified by the drill, prune the old copy by hand (`./scripts/lake-backup-prune.sh --copy lake --retired`, dry run
+   first). Choose with the numbers the dry run shows (ADR-021 §5.2, point 4).
+2. `KUBECONFIG=~/.kube/oracle.yaml ./scripts/lakefs-rotate.sh rotate industrial-lake industrial-lake-2027 lake-2027 --apply`
+   pause (Argo CD auto-sync off, writer and scheduler at 0) -> bucket + repository (`lakefs-repo.sh`) -> copy of main
+   inside SeaweedFS (server-side, EUR 0) + `_archive/industrial-lake/` (commit log, tags) -> hooks (the project's
+   `quality/install_hooks.py`, from `$MODBUS_DIR`) -> start-up release (the release LATEST_STABLE named, re-tagged
+   with the same name) + LATEST_STABLE -> old repository read-only (branch protection `*`). If a step fails, fix and
+   run the same command again: it continues (every step is idempotent).
+3. `envs/oracle/lake/lake.env`: `LAKEFS_REPOSITORY=industrial-lake-2027`, `LAKE_BUCKET=lake-2027`; commit, push,
+   `./scripts/promote-oracle.sh`. (The local cluster has its own `envs/local/lake/lake.env`: rotate it separately, or not.)
+4. `KUBECONFIG=~/.kube/oracle.yaml ./scripts/lakefs-rotate.sh resume industrial-lake industrial-lake-2027 --apply`
+   Argo CD back on (new ConfigMaps, replicas), writer restarted and checked, first bronze commit in the new repository,
+   spool <-> bronze reconciliation, then a dump, the FIRST copy of `lake-2027` (FULL: its catalog folder
+   `catalog/lake-2027/` is empty) and the restore drill. The old repository is no longer copied, GC'd or checked.
+5. Next morning: `silver-freshness` and `pipeline-freshness` quiet; gold_daily 02:40 made a release in the new
+   repository; lake-sync 03:00 an incremental of `lake-2027`; lake-restore-drill 04:15 says
+   `industrial-lake-2027: ... OK` (and lists `industrial-lake` as "not checked"). Sunday: the GC runs on the new one.
+
+**Alarms during the 9 days after the rotation.** The old copy (bundles of `lake`) is no longer written but Object
+Storage keeps it 9 days; the new full of `lake-2027` comes on top. `storage_high` (lake copy above 12 GB) and
+`storage_total_high` (all above 15 GB) may fire: **expected**. Look at the numbers (`oci os bucket get --bucket-name
+platform-lake-backup --fields approximateSize`): below 20 GB in all nothing costs. If the total keeps rising towards
+19-20 GB, or the 2-day rule was overridden: once the drill passed on the new copy, delete the old copy now:
+`./scripts/lake-backup-prune.sh --copy lake --retired` (dry run, then `--apply`; ~1 request per object: may trip the
+requests alarm, expected). Otherwise they stop by themselves on day 10.
+
+**Going back.** Before `resume` (nothing written in the new one): `./scripts/lakefs-rotate.sh undo-read-only
+industrial-lake --apply`, `./scripts/restore-mode.sh off` (Argo CD re-applies git, still on the old name), then delete
+the empty new repository and bucket. After `resume`, data is being written in the new one: fix forward.
+
+**After 30 days (around 31-1).** `./scripts/lakefs-rotate.sh delete-old industrial-lake` (dry run): it refuses before
+`delete_not_before`, if lake.env does not name the repository it was rotated to, without 25 releases and a
+LATEST_STABLE in the new one, without a successful restore drill of the new one in the kept Jobs, or if the
+reconciliation fails. Then `--apply` and type the old name: deletes the lakeFS repository and the bucket `lake`. Then
+`./scripts/seaweedfs-lake-reader.sh` (only the current bucket) + `--apply`. The pg dumps shrink (fewer commits).
+Next: 1-1-2028, `industrial-lake-2028` in `lake-2028`.
+
 ## CPU and memory headroom (2 OCPU, 12 GB)
 The kubelet reserves 250m CPU and 768Mi for k3s and the OS (`kubelet.conf.d/98-reserved.conf`, bootstrap-vm.sh):
 pods see 1.75 CPU. Requests follow measured use (`kubectl top pods -A`); heavy JVMs (OpenMetadata, OpenSearch) and
@@ -293,5 +355,6 @@ Testing the guard without acting: render the CronJob as a Job with THRESHOLD=0.0
 | Lake growth | bronze 15 days, weekly lakeFS GC (heartbeat + alarm), branch pruning |
 | Prometheus / logs | retention 2 days / 1.5 GB; Airflow log groomer; journald ~80 MB |
 | A job silently stopped | ops/job-freshness posts hours since each daily/weekly job last succeeded (alarms above 26 h, GC above 194 h); absence alarms ([3h]) for silver, disk, cost guard and the checker itself |
+| The BI on old data (gold, G1, ML) | ops/pipeline-freshness every 30 min: hours since the end of the day LATEST_STABLE covers (alarm above 30 h, also when a rollback froze it), batches the G1 refused in 24 h (above 0), hours since the newest ML prediction (above 6 h); absence alarm [3h]. Setup once: `scripts/vault-new-password.sh ops-ops-monitor-oracle ops_monitor`, then the two `scripts/bootstrap-postgres-*.sh`, then `terraform apply -target` the four alarms |
 | Monitoring reads (1,000 million datapoints/month free) | alarm windows of 1 h or 3 h only: never [1d] (four [1d].absent() alarms read ~110M a day, 2026-11-21) |
 | A failed Job, crash loop, full volume... | Prometheus alert rules counted by ops/node-health (no Alertmanager): OCI alarm when any warning/critical fires |

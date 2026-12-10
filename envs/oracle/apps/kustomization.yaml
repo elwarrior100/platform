@@ -10,6 +10,7 @@ resources:
   - backup.yaml
   - ops.yaml
   - lakefs-gc.yaml
+  - lake-config.yaml
 patches:
   - target: {kind: Application, labelSelector: "platform/git-source=true"}
     patch: |-

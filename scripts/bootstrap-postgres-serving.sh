@@ -74,3 +74,25 @@ SQL
   } | kubectl -n data exec -i postgres-0 -- sh -c 'read PW; psql -v ON_ERROR_STOP=1 -q -U postgres -d postgres -v pw="$PW" -f -'
   echo "database superset and the reader superset_reader (schemas gold and ml only) ready"
 fi
+
+# ops_monitor (2026-12-09, envs/oracle/ops/pipeline-freshness.yaml): read-only, the schema ml only (it reads the age of
+# ml.predictions). Only where the Secret ops/ops-monitor exists (the Oracle: the ops namespace has no local copy);
+# scripts/bootstrap-postgres-ingest.sh creates the role with the same password.
+if kubectl -n ops get secret ops-monitor >/dev/null 2>&1; then
+  secret_value ops ops-monitor OPS_MONITOR_PASSWORD | {
+    IFS= read -r pw || true
+    printf '%s\n' "$pw"
+    cat <<'SQL'
+SELECT format('CREATE ROLE ops_monitor LOGIN PASSWORD %L', :'pw') WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'ops_monitor') \gexec
+SELECT format('ALTER ROLE ops_monitor PASSWORD %L', :'pw') \gexec
+ALTER ROLE ops_monitor SET statement_timeout = '10s';
+ALTER ROLE ops_monitor CONNECTION LIMIT 2;
+GRANT CONNECT ON DATABASE serving TO ops_monitor;
+\connect serving
+GRANT USAGE ON SCHEMA ml TO ops_monitor;
+GRANT SELECT ON ALL TABLES IN SCHEMA ml TO ops_monitor;
+ALTER DEFAULT PRIVILEGES FOR ROLE serving IN SCHEMA ml GRANT SELECT ON TABLES TO ops_monitor;
+SQL
+  } | kubectl -n data exec -i postgres-0 -- sh -c 'read PW; psql -v ON_ERROR_STOP=1 -q -U postgres -d postgres -v pw="$PW" -f -'
+  echo "role ops_monitor ready in serving (schema ml only)"
+fi

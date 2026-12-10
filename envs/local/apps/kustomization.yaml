@@ -5,4 +5,5 @@ resources:
   - ../../../platform/argocd/apps
   - secret-store.yaml
   - ingress.yaml
+  - lake-config.yaml       # the lakeFS repository name (modbus ADR-021)
   - mlflow.yaml            # local only until ADR-027 step 9

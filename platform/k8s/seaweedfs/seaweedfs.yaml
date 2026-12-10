@@ -31,10 +31,25 @@ spec:
     spec:
       priorityClassName: platform-data
       terminationGracePeriodSeconds: 60
+      # Security (2026-12-09, I7): straight as the image's seaweed user (uid/gid 1000) instead of root + su-exec. When not
+      # root the entrypoint skips its `chown -R /data`; fsGroup does that job instead, and only when the volume's top
+      # directory is not already group 1000 (OnRootMismatch: no recursive walk over the lake at every start). The root
+      # filesystem is read-only: weed writes only /data and its unix sockets in /tmp (an emptyDir).
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: {type: RuntimeDefault}
       containers:
         - name: seaweedfs
           image: chrislusf/seaweedfs:latest@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0   # pinned by digest
           imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
           args:
             - server
             - -dir=/data
@@ -63,7 +78,11 @@ spec:
             - name: s3-config
               mountPath: /etc/seaweedfs
               readOnly: true
+            - name: tmp
+              mountPath: /tmp
       volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 256Mi}
         - name: s3-config
           secret:
             secretName: seaweedfs-s3-config

@@ -34,4 +34,22 @@ GRANT SELECT ON ALL TABLES IN SCHEMA live TO grafana_live;
 ALTER DEFAULT PRIVILEGES FOR ROLE ingest IN SCHEMA live GRANT SELECT ON TABLES TO grafana_live;
 SQL
 } | kubectl -n data exec -i postgres-0 -- sh -c 'read PW; psql -v ON_ERROR_STOP=1 -q -U postgres -d ingest -v pw="$PW" -f -'
+# ops_monitor (2026-12-09, envs/oracle/ops/pipeline-freshness.yaml): read-only, SELECT on live.g1_batches only. Only
+# where the Secret ops/ops-monitor exists (the Oracle: the ops namespace has no local copy); the same password in both databases.
+if kubectl -n ops get secret ops-monitor >/dev/null 2>&1; then
+  secret_value ops ops-monitor OPS_MONITOR_PASSWORD | {
+    IFS= read -r pw || true
+    printf '%s\n' "$pw"
+    cat <<'SQL'
+SELECT format('CREATE ROLE ops_monitor LOGIN PASSWORD %L', :'pw') WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'ops_monitor') \gexec
+SELECT format('ALTER ROLE ops_monitor PASSWORD %L', :'pw') \gexec
+ALTER ROLE ops_monitor SET statement_timeout = '10s';
+ALTER ROLE ops_monitor CONNECTION LIMIT 2;
+GRANT CONNECT ON DATABASE ingest TO ops_monitor;
+GRANT USAGE ON SCHEMA live TO ops_monitor;
+GRANT SELECT ON live.g1_batches TO ops_monitor;
+SQL
+  } | kubectl -n data exec -i postgres-0 -- sh -c 'read PW; psql -v ON_ERROR_STOP=1 -q -U postgres -d ingest -v pw="$PW" -f -'
+  echo "role ops_monitor ready in ingest"
+fi
 echo "database and user ingest ready (with the live schema and the grafana_live reader)"

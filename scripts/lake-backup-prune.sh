@@ -9,11 +9,19 @@
 #     old, i.e. the daily drill has restored from bundles for a week
 # Every deletion is one Object Storage request (50,000 a month are free): it prints how many it would use, refuses more
 # than --max at once, and is best run early in a month. Dry run by default; --apply asks you to type the count.
-# Usage: ./scripts/lake-backup-prune.sh [--apply] [--max N]      (default N = 20000)
+# One copy per lake bucket (modbus ADR-021): the bucket "lake" at the top (bundles/<time>-..., catalog/<time>...), any
+# other in bundles/<bucket>/ and catalog/<bucket>/. --copy says which one this run looks at (default: lake).
+# --retired: that bucket is no longer copied (after a repository rotation, once the NEW copy has a full bundle in a
+# catalog and the restore drill passed on it): ALL its bundles and catalogs go. Otherwise Object Storage deletes them
+# itself 9 days after the rotation; this is only for when the transition must free space sooner (ADR-021 §5.2, 4).
+# Usage: ./scripts/lake-backup-prune.sh [--apply] [--max N] [--copy <bucket>] [--retired]      (default N = 20000)
 set -euo pipefail
-APPLY=false; MAX=20000
+APPLY=false; MAX=20000; COPY=lake; RETIRED=false
 while [ $# -gt 0 ]; do
-  case "$1" in --apply) APPLY=true ;; --max) MAX="${2:?number}"; shift ;; *) echo "unknown option $1" >&2; exit 1 ;; esac
+  case "$1" in
+    --apply) APPLY=true ;; --max) MAX="${2:?number}"; shift ;; --copy) COPY="${2:?bucket}"; shift ;;
+    --retired) RETIRED=true ;; *) echo "unknown option $1" >&2; exit 1 ;;
+  esac
   shift
 done
 BUCKET=platform-lake-backup
@@ -24,13 +32,27 @@ oci os object list -ns "$NS" -bn "$BUCKET" --all --fields name,timeCreated,size 
   --query 'data[].[name,"time-created",size]' --output json > "$TMP/all.json"
 # the catalogs say which bundles are really in use (one request each, a few dozen a month)
 mkdir -p "$TMP/catalog"
-python3 -c 'import json,sys; [print(n) for n, *_ in json.load(open(sys.argv[1])) if n.startswith("catalog/")]' "$TMP/all.json" \
-  | while read -r c; do oci os object get -ns "$NS" -bn "$BUCKET" --name "$c" --file "$TMP/$c" >/dev/null; done
-python3 - "$TMP/all.json" "$TMP/candidates.txt" "$MAX" "$TMP/catalog" <<'PY'
+# only the catalogs of the copy this run looks at (--copy), saved under their file name
+python3 -c 'import json,sys; c=sys.argv[2]; d="catalog/" if c=="lake" else f"catalog/{c}/"
+[print(n) for n, *_ in json.load(open(sys.argv[1])) if n.startswith(d) and "/" not in n[len(d):]]' "$TMP/all.json" "$COPY" \
+  | while read -r c; do oci os object get -ns "$NS" -bn "$BUCKET" --name "$c" --file "$TMP/catalog/${c##*/}" >/dev/null; done
+python3 - "$TMP/all.json" "$TMP/candidates.txt" "$MAX" "$TMP/catalog" "$COPY" "$RETIRED" <<'PY'
 import datetime, gzip, json, os, sys
 objs = json.load(open(sys.argv[1])); out, cap, catdir = sys.argv[2], int(sys.argv[3]), sys.argv[4]
+copy, retired = sys.argv[5], sys.argv[6] == "true"
+def copy_of(n):          # which bucket's copy an object belongs to (None: the legacy object-by-object copy)
+    p = n.split("/")
+    if p[0] not in ("bundles", "catalog"): return None
+    return "lake" if len(p) == 2 else p[1]
+everything = objs
+sub = "" if copy == "lake" else copy + "/"
+objs = [o for o in objs if copy_of(o[0]) in (copy, None)]
+if retired:
+    others = [o for o in everything if copy_of(o[0]) not in (copy, None) and o[0].startswith("catalog/")]
+    if not others:
+        print(f"REFUSED: --retired {copy}, but no other bucket has a catalog yet (the new copy must exist first)"); sys.exit(2)
 catalogs = sorted(os.listdir(catdir))
-refs = {c: {"bundles/" + l.split("\t")[1] for l in gzip.open(os.path.join(catdir, c), "rt").read().splitlines() if "\t" in l}
+refs = {c: {"bundles/" + sub + l.split("\t")[1] for l in gzip.open(os.path.join(catdir, c), "rt").read().splitlines() if "\t" in l}
         for c in catalogs}
 in_use = refs[catalogs[-1]] if catalogs else set()          # what a restore today needs: never deleted
 referenced = set().union(*refs.values()) if refs else set()
@@ -38,14 +60,17 @@ now = datetime.datetime.now(datetime.timezone.utc)
 when = lambda t: datetime.datetime.fromisoformat(t.replace("Z", "+00:00"))
 # only a full that some catalog refers to counts as a cycle (a full whose catalog upload failed does not)
 fulls = sorted((n, when(t)) for n, t, s in objs if n.startswith("bundles/") and "-full" in n and n in referenced)
-stamp = lambda n: n.split("/")[1][:15]                     # 20261201T030000
+stamp = lambda n: n.split("/")[-1][:15]                    # 20261201T030000
 cand, reasons = [], {}
-if len(fulls) >= 2:                                        # keep from the second newest full onwards
+if retired:                                                # the whole copy of a bucket that is no longer copied
+    cand = [(n, s) for n, t, s in objs if copy_of(n) == copy]
+    reasons = {n: f"copy of the retired bucket {copy}" for n, _ in cand}
+elif len(fulls) >= 2:                                        # keep from the second newest full onwards
     keep_from = stamp(fulls[-2][0])
     for n, t, s in objs:
         if (n.startswith("bundles/") or n.startswith("catalog/")) and stamp(n) < keep_from and n not in in_use:
             cand.append((n, s)); reasons[n] = "older than the previous full cycle"
-legacy = [(n, s) for n, t, s in objs if not n.startswith(("bundles/", "catalog/"))]
+legacy = [] if retired or copy != "lake" else [(n, s) for n, t, s in objs if not n.startswith(("bundles/", "catalog/"))]
 if legacy:
     if fulls and (now - fulls[-1][1]).days >= 7:
         cand += legacy; reasons.update({n: "legacy object-by-object copy" for n, _ in legacy})

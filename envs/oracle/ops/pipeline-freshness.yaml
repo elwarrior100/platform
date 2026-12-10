@@ -1,0 +1,130 @@
+# Every 30 min: is the data the BI shows still moving? (2026-12-09, review of the project, finding I3: a failed gold
+# night, a rejected batch or a stopped ml_hourly left the dashboards on old data and nobody was told.)
+# Posts three metrics to OCI Monitoring (namespace platform_pipeline), each with an alarm in terraform/oracle/alarms.tf:
+#   latest_stable_age_hours  hours since the END of the day the LATEST_STABLE release covers (lakeFS main). Normal:
+#                            ~3 h after the nightly gold_daily (02:40 UTC) up to ~27 h just before it. Above 30 h:
+#                            a night failed, the G3 gave warn/fail (the pointer does not move), or a rollback froze it.
+#   g1_rejected_batches_24h  batches the G1 refused in the last 24 h (live.g1_batches): their rows are not in bronze.
+#   ml_predictions_age_hours hours since the newest hour in ml.predictions (ml_hourly writes every hour).
+# Reads only: the lakeFS key (as silver-freshness) and the read-only role ops_monitor (SELECT on live.g1_batches in
+# ingest and on ml.predictions in serving; scripts/bootstrap-postgres-*.sh). psql runs in an init container with the
+# Postgres image the node already has (no new image to pull); the OCI CLI posts.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: pipeline-freshness
+  namespace: ops
+spec:
+  schedule: "15,45 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      ttlSecondsAfterFinished: 3600
+      template:
+        metadata:
+          labels: {app: pipeline-freshness}
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false   # it never talks to the Kubernetes API
+          initContainers:
+            - name: query
+              image: timescale/timescaledb:latest-pg17@sha256:6a6b7d7a346d7c6be03a310c240706f3bbc6d7adbdf3fbc07823570b34337f5e
+              env:
+                - {name: PGHOST, value: postgres.data.svc.cluster.local}
+                - {name: PGUSER, value: ops_monitor}
+                - {name: PGCONNECT_TIMEOUT, value: "10"}
+                - {name: PGPASSWORD, valueFrom: {secretKeyRef: {name: ops-monitor, key: OPS_MONITOR_PASSWORD}}}
+              command: [sh, -ec]
+              args:
+                - |
+                  for _ in 1 2 3 4 5 6; do pg_isready -q && break; sleep 3; done   # network policies reach a new pod after a few s
+                  psql -d ingest -AtX -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM live.g1_batches WHERE status = 'fail' AND validated_at > now() - interval '24 hours'" > /work/rejected
+                  psql -d serving -AtX -v ON_ERROR_STOP=1 -c "SELECT coalesce(round(extract(epoch FROM now() - max(hour_utc)) / 3600, 1), 99999) FROM ml.predictions" > /work/ml_age
+                  echo "rejected batches (24 h): $(cat /work/rejected); ml predictions age: $(cat /work/ml_age) h"
+              resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+              securityContext: {runAsUser: 70, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}, readOnlyRootFilesystem: true}
+              volumeMounts: [{name: work, mountPath: /work}]
+          containers:
+            - name: post
+              image: ghcr.io/oracle/oci-cli:latest@sha256:2127c2f50ee1353fa78cbf538ab91ffaccc0d02b6d0b4144530cef6ee69709f5
+              envFrom: [{secretRef: {name: lakefs-auth}}]
+              env:
+                - {name: OCI_CLI_AUTH, value: instance_principal}
+                - {name: HOME, value: /tmp}
+                - {name: LAKEFS_REPOSITORY, valueFrom: {configMapKeyRef: {name: lake-repository, key: LAKEFS_REPOSITORY}}}   # envs/oracle/lake/lake.env
+              command: [sh, -ec]
+              args:
+                - |
+                  STABLE=$(python3 - <<'PY'
+                  import base64, json, os, time, urllib.request
+                  from datetime import datetime
+                  auth = base64.b64encode(f"{os.environ['LAKEFS_ACCESS_KEY_ID']}:{os.environ['LAKEFS_SECRET_ACCESS_KEY']}".encode()).decode()
+                  base = f"http://lakefs.data.svc.cluster.local:8000/api/v1/repositories/{os.environ['LAKEFS_REPOSITORY']}/refs/main/objects?path="
+                  def get(path):
+                      for attempt in range(30):   # network policies reach a new pod a few seconds after it starts
+                          try:
+                              return json.load(urllib.request.urlopen(urllib.request.Request(base + path, headers={"Authorization": "Basic " + auth}), timeout=10))
+                          except urllib.error.HTTPError:
+                              raise
+                          except OSError:
+                              time.sleep(2)
+                      raise SystemExit("lakeFS unreachable")
+                  try:
+                      pointer = get("_releases/LATEST_STABLE")
+                  except urllib.error.HTTPError as e:
+                      if e.code != 404:
+                          raise
+                      print("99999 none"); raise SystemExit(0)   # no release yet: as old as it gets (the alarm fires)
+                  manifest = get(f"_releases/{pointer['release']}/manifest.json")
+                  end = datetime.fromisoformat(manifest["covers"]["to"].replace("Z", "+00:00")).timestamp()
+                  print(f"{(time.time() - end) / 3600:.1f} {pointer['release']}{' FROZEN' if pointer.get('frozen') else ''}")
+                  PY
+                  )
+                  AGE=${STABLE%% *}; REJ=$(cat /work/rejected); ML=$(cat /work/ml_age)
+                  echo "LATEST_STABLE: ${STABLE#* } (${AGE} h after the end of its day); rejected: $REJ; ml age: $ML h"
+                  for _ in 1 2 3 4 5 6; do MD=$(python3 -c 'import json,urllib.request; d=json.load(urllib.request.urlopen(urllib.request.Request("http://169.254.169.254/opc/v2/instance/", headers={"Authorization": "Bearer Oracle"}), timeout=10)); print(d["compartmentId"], d["canonicalRegionName"])' 2>/dev/null) && break; sleep 5; done; [ -n "$MD" ] || { echo "instance metadata unreachable" >&2; exit 1; }
+                  COMP=${MD% *}; REGION=${MD#* }; NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+                  point() { printf '{"namespace":"platform_pipeline","compartmentId":"%s","name":"%s","dimensions":{"cluster":"oracle"},"datapoints":[{"timestamp":"%s","value":%s}]}' "$COMP" "$1" "$NOW" "$2"; }
+                  oci monitoring metric-data post --endpoint "https://telemetry-ingestion.$REGION.oraclecloud.com" \
+                    --metric-data "[$(point latest_stable_age_hours "$AGE"),$(point g1_rejected_batches_24h "$REJ"),$(point ml_predictions_age_hours "$ML")]" >/dev/null
+                  echo "posted latest_stable_age_hours=$AGE g1_rejected_batches_24h=$REJ ml_predictions_age_hours=$ML"
+              resources: {requests: {cpu: 20m, memory: 64Mi}, limits: {memory: 256Mi}}
+              securityContext: {runAsUser: 1000, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}, readOnlyRootFilesystem: true}
+              volumeMounts: [{name: tmp, mountPath: /tmp}, {name: work, mountPath: /work, readOnly: true}]
+          securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+          volumes:
+            - {name: tmp, emptyDir: {sizeLimit: 512Mi}}
+            - {name: work, emptyDir: {sizeLimit: 1Mi}}
+---
+# The password of the read-only role ops_monitor, from the vault (scripts/vault-new-password.sh ops-ops-monitor-oracle
+# ops_monitor; the "ops-" prefix is this namespace's own, externalsecret-own-prefix allows it). The two bootstrap scripts
+# set it on the role.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: ops-monitor
+  namespace: ops
+spec:
+  refreshInterval: 1h
+  secretStoreRef: {kind: ClusterSecretStore, name: oci-vault}
+  target: {name: ops-monitor, creationPolicy: Orphan, deletionPolicy: Retain}
+  data:
+    - {secretKey: OPS_MONITOR_PASSWORD, remoteRef: {key: ops-ops-monitor-oracle, property: password}}
+---
+# Only pipeline-freshness reaches PostgreSQL (port 5432 in data). Egress policies add up: this widens nothing else.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: pipeline-freshness-to-postgres
+  namespace: ops
+spec:
+  podSelector: {matchLabels: {app: pipeline-freshness}}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: data}}
+          podSelector: {matchLabels: {app: postgres}}
+      ports: [{port: 5432, protocol: TCP}]

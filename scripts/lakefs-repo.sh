@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Creates a project's lakeFS repository (and its SeaweedFS bucket) on a fresh cluster, protects its main branch and
 # sets its garbage collection rules. Idempotent.
-# Usage: ./scripts/lakefs-repo.sh <repository> <bucket>      e.g. industrial-lake lake
+# Usage: ./scripts/lakefs-repo.sh <repository> <bucket>      the two values of envs/<env>/lake/lake.env (modbus ADR-021)
 #
 # Each project gets its own lakeFS repository (ADR-010). The project then installs its own hooks
 # (for modbus: quality/install_hooks.py). The admin credentials are read from the lakefs-auth Secret and passed to
@@ -30,7 +30,9 @@ fi
 # 2. the lakeFS repository, through a temporary port-forward
 TMP="$(mktemp -d)"; chmod 700 "$TMP"
 kubectl -n data port-forward svc/lakefs 18000:8000 >/dev/null 2>&1 & PF=$!
-trap 'kill $PF 2>/dev/null; wait $PF 2>/dev/null; rm -rf "$TMP"' EXIT
+# `|| true`: set -e also applies inside the trap; a port-forward that already ended (kill: 1) or the kill itself
+# (wait: 143) made the script exit non-zero after doing everything (found by the rotation drill, modbus ADR-021)
+trap 'kill $PF 2>/dev/null || true; wait $PF 2>/dev/null || true; rm -rf "$TMP"' EXIT
 for _ in $(seq 1 20); do nc -z 127.0.0.1 18000 2>/dev/null && break; sleep 1; done
 printf 'user = "%s:%s"\n' "$(secret_value data lakefs-auth ADMIN_ACCESS_KEY_ID)" "$(secret_value data lakefs-auth ADMIN_SECRET_ACCESS_KEY)" > "$TMP/curl.cfg"
 chmod 600 "$TMP/curl.cfg"

@@ -6,6 +6,10 @@
 #   ./scripts/restore-mode.sh off    turn the root app's auto-sync back on: it re-applies every Application from git
 #                                    (with selfHeal), and each app puts its replicas back. Nothing else to undo by hand.
 #   ./scripts/restore-mode.sh status what is paused and what is scaled down
+#   ./scripts/restore-mode.sh check  exit 0 only if restore mode is completely on: no Application auto-syncs, every
+#                                    writer below that exists has 0 replicas wanted AND 0 pods left, and no Airflow task
+#                                    pod is still running. Any kubectl error counts as "not on" (fails closed). The
+#                                    restore scripts call it: it is the one definition of "nothing writes".
 # Why: every app has selfHeal, so a plain `kubectl scale` is reverted within minutes, and on a NEW cluster the DAGs
 # start unpaused: Airflow and the writer would write into an empty lake before the restore. Why the root app first: it
 # owns the Application and ApplicationSet objects, and while it auto-syncs it puts back the auto-sync this script removes
@@ -20,6 +24,39 @@ export KUBECONFIG="${KUBECONFIG:-$HOME/.lima/industrial/copied-from-guest/kubeco
 WRITERS="ingest/writer ingest/collector airflow/airflow-scheduler airflow/airflow-dag-processor data/lakefs superset/superset openmetadata/openmetadata"
 
 apps() { kubectl -n argocd get applications -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}'; }
+
+# check: prints every reason restore mode is not (fully) on; returns 0 only when there is none.
+check() {
+  local bad=0 out ns d w
+  # 1. Argo CD: an app that still auto-syncs (selfHeal) puts the replicas back within seconds
+  if ! out=$(kubectl -n argocd get applications -o jsonpath='{range .items[*]}{.metadata.name}={.spec.syncPolicy.automated}{"\n"}{end}'); then
+    echo "NOT SAFE: cannot read the Argo CD applications" >&2; return 1
+  fi
+  out=$(printf '%s\n' "$out" | grep -v -e '=$' -e '^$' | cut -d= -f1 | tr '\n' ' ' || true)
+  [ -z "$out" ] || { echo "NOT SAFE: auto-sync still on: $out" >&2; bad=1; }
+  # 2. the writers: absent (NotFound: not installed in this cluster) is fine; any OTHER error is not
+  for w in $WRITERS; do
+    ns=${w%/*}; d=${w#*/}
+    if ! out=$(kubectl -n "$ns" get deployment "$d" --ignore-not-found \
+                 -o jsonpath='{.metadata.name} spec={.spec.replicas} pods={.status.replicas}'); then
+      echo "NOT SAFE: cannot read deployment $w" >&2; bad=1; continue
+    fi
+    [ -n "$out" ] || continue                                      # NotFound
+    case "$out" in
+      *" spec=0 pods="|*" spec=0 pods=0") ;;                       # scaled to 0 and no pod left
+      *) echo "NOT SAFE: $w is not at 0 (${out#* })" >&2; bad=1 ;;
+    esac
+  done
+  # 3. Airflow task pods (KubernetesExecutor) keep running after the scheduler stops: wait for them to finish
+  if ! out=$(kubectl -n airflow get pods -l kubernetes_executor=True --ignore-not-found \
+               -o jsonpath='{range .items[?(@.status.phase!="Succeeded")]}{.metadata.name}={.status.phase}{"\n"}{end}'); then
+    echo "NOT SAFE: cannot read the Airflow task pods" >&2; bad=1
+  else
+    out=$(printf '%s\n' "$out" | grep -v -e '=Failed$' -e '^$' | tr '\n' ' ' || true)
+    [ -z "$out" ] || { echo "NOT SAFE: Airflow task pods still running: $out" >&2; bad=1; }
+  fi
+  return "$bad"
+}
 
 case "${1:-}" in
   on)
@@ -67,6 +104,10 @@ case "${1:-}" in
       ns=${w%/*}; d=${w#*/}
       r=$(kubectl -n "$ns" get deployment "$d" -o jsonpath='{.spec.replicas}' 2>/dev/null) && echo "replicas=$r  $w"
     done
+    if check 2>/dev/null; then echo "restore mode: fully ON (nothing writes)"; else echo "restore mode: NOT fully on ($0 check says why)"; fi
     ;;
-  *) echo "usage: $0 on|off|status" >&2; exit 2 ;;
+  check)
+    if check; then echo "restore mode: fully ON (nothing writes)"; else exit 1; fi
+    ;;
+  *) echo "usage: $0 on|off|status|check" >&2; exit 2 ;;
 esac

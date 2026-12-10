@@ -44,6 +44,18 @@ spec:
       priorityClassName: platform-data        # kubelet memory eviction takes it last (it holds the spool and the lakeFS metadata);
                                               # the kernel OOM killer follows QoS instead, and this pod is Burstable
       terminationGracePeriodSeconds: 60       # time to checkpoint on shutdown
+      # Security (2026-12-09, I7): straight as postgres (uid/gid 70 in this Alpine-based image; the Debian postgres
+      # images use 999), instead of starting as root and dropping to it with su-exec. The entrypoint supports that: it
+      # skips its chown when not root, and the data (pgdata) is already owned by 70. NO fsGroup on purpose: the PV is a
+      # `local` volume, so the kubelet would chmod g+rwx (and setgid) every directory in it, and Postgres refuses to
+      # start on a data directory with group write. Read-only root filesystem: the server writes only PGDATA, its socket
+      # and lock file (/var/run/postgresql, a symlink to /run/postgresql) and /tmp (pg_dump/pg_restore work files of
+      # local-backup.sh and restore-databases.sh), the last two on emptyDirs.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        seccompProfile: {type: RuntimeDefault}
       containers:
         - name: postgres
           # pinned by digest: "latest-pg17" alone let the two clusters run different builds (TimescaleDB 2.31 vs 2.32)
@@ -59,6 +71,10 @@ spec:
           args: ["-c", "wal_compression=lz4", "-c", "checkpoint_timeout=15min", "-c", "max_wal_size=2GB",
                  "-c", "max_worker_processes=16", "-c", "timescaledb.max_background_workers=4",
                  "-c", "timescaledb.telemetry_level=off"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
           ports:
             - containerPort: 5432
           env:
@@ -85,7 +101,15 @@ spec:
               mountPath: /var/lib/postgresql/data
             - name: init
               mountPath: /docker-entrypoint-initdb.d
+            - name: run
+              mountPath: /run/postgresql
+            - name: tmp
+              mountPath: /tmp
       volumes:
+        - name: run
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}   # socket + lock file only
+        - name: tmp
+          emptyDir: {}                                # no limit: a restore copies every dump here
         - name: init
           configMap:
             name: postgres-init

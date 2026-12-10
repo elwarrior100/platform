@@ -26,10 +26,24 @@ spec:
       labels:
         app: lakefs
     spec:
+      # Security (2026-12-09, I7): the image already runs as lakefs (uid 100, gid 101); said here so the kubelet refuses
+      # to start it as root if a future image changes that. The root filesystem is read-only: lakeFS only writes its
+      # on-disk metadata cache (~/lakefs/data/cache, bounded by LAKEFS_COMMITTED_LOCAL_CACHE_SIZE_BYTES below) and
+      # temporary files, each on its own emptyDir. The cache was already lost on every restart (container layer).
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile: {type: RuntimeDefault}
       containers:
         - name: lakefs
           image: treeverse/lakefs:1.86.0@sha256:fb7a0d90f77e3f893e8b8c6f3be131c090f6f0160c2d6c7784c4378cf7e66ea1   # pinned by digest, same build on both clusters
           args: ["run"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
           ports:
             - containerPort: 8000
           env:
@@ -106,3 +120,13 @@ spec:
               cpu: 50m          # measured ~10m
             limits:
               memory: 1Gi
+          volumeMounts:
+            - name: cache
+              mountPath: /home/lakefs/lakefs
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: cache
+          emptyDir: {sizeLimit: 512Mi}     # the cache is capped at 100 MiB; headroom so a burst never evicts the pod
+        - name: tmp
+          emptyDir: {sizeLimit: 256Mi}

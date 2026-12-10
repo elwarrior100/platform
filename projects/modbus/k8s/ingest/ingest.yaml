@@ -1,5 +1,8 @@
 # Collector (OPC UA -> spool) and writer (spool -> bronze in lakeFS), in separate Deployments:
 # the spool lives in PostgreSQL (ADR-006), so they no longer need to share a volume or a pod.
+# Images pinned by digest (tag = modbus commit, digest = what that tag pointed at when pinned: a tag can be moved).
+# Security (2026-12-09, I7): the image already runs as ingest (uid/gid 10001), said here too so the kubelet refuses
+# root; read-only root filesystem (the code writes no files; /tmp is an emptyDir for Python's tempfile).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -15,11 +18,20 @@ spec:
     metadata:
       labels: {app: collector}
     spec:
+      securityContext:            # the image's user (ingest, uid/gid 10001); see the note at the top
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
       containers:
         - name: collector
-          image: ghcr.io/elwarrior100/modbus-ingest:40f5a614cf2a142fba827d54958b022eaaa25b22
+          image: ghcr.io/elwarrior100/modbus-ingest:40f5a614cf2a142fba827d54958b022eaaa25b22@sha256:e7004db4842a8b789ee7358fbcf108889b01ae696591fd7802316c5cde2be951
           imagePullPolicy: IfNotPresent
           args: ["collect"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
           env:
             - {name: OPCUA_URL, value: "opc.tcp://ot-edge.ot.svc.cluster.local:4840/ot-gateway"}
           envFrom:
@@ -27,6 +39,11 @@ spec:
           resources:
             requests: {cpu: 50m, memory: 96Mi}
             limits: {memory: 256Mi}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -43,13 +60,24 @@ spec:
     metadata:
       labels: {app: writer}
     spec:
+      securityContext:            # the image's user (ingest, uid/gid 10001); see the note at the top
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
       containers:
         - name: writer
-          image: ghcr.io/elwarrior100/modbus-ingest:40f5a614cf2a142fba827d54958b022eaaa25b22
+          image: ghcr.io/elwarrior100/modbus-ingest:40f5a614cf2a142fba827d54958b022eaaa25b22@sha256:e7004db4842a8b789ee7358fbcf108889b01ae696591fd7802316c5cde2be951
           imagePullPolicy: IfNotPresent
           args: ["write"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
           env:
             - {name: LAKEFS_ENDPOINT, value: "http://lakefs.data.svc.cluster.local:8000"}
+            # the project's lakeFS repository (envs/<env>/lake/lake.env, ConfigMap lake-repository; modbus ADR-021)
+            - {name: LAKEFS_REPOSITORY, valueFrom: {configMapKeyRef: {name: lake-repository, key: LAKEFS_REPOSITORY}}}
             # 15 min (2026-11-22, ADR-020 of the modbus project): lakeFS keeps every commit's metadata forever, so fewer
             # commits = less metadata (3x less than 5 min). ~13k rows per 15 min; the row cap only bites when catching up
             # (it was 5000, which would close a batch every ~6 min with the new signals). The silver DAG runs at :25 to match.
@@ -62,3 +90,8 @@ spec:
           resources:
             requests: {cpu: 50m, memory: 192Mi}
             limits: {memory: 512Mi}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}

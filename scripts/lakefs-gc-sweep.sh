@@ -34,22 +34,25 @@ if age > 48: sys.exit("   REFUSED: older than 48 h; run a fresh mark and review 
 PY
 
 echo "2/3 what it would delete (read-only key, through a port-forward)"
+# the bucket of the repository the GC runs on (envs/oracle/lake/lake.env, modbus ADR-021)
+LAKE_BUCKET="$(kubectl -n data get configmap lake-repository -o jsonpath='{.data.LAKE_BUCKET}')"
+[ -n "$LAKE_BUCKET" ] || { echo "no LAKE_BUCKET in data/lake-repository" >&2; exit 1; }
 kubectl -n data port-forward pod/seaweedfs-0 18333:8333 >/dev/null 2>&1 & PF=$!
 sleep 3
 AK="$("$ROOT/scripts/vault-get.sh" backup-seaweedfs-reader S3_ACCESS_KEY)"
 SK="$("$ROOT/scripts/vault-get.sh" backup-seaweedfs-reader S3_SECRET_KEY)"
-AWS_ACCESS_KEY_ID="$AK" AWS_SECRET_ACCESS_KEY="$SK" uv run -q --with boto3 --with pyarrow python - "$MARK" <<'PY'
+AWS_ACCESS_KEY_ID="$AK" AWS_SECRET_ACCESS_KEY="$SK" uv run -q --with boto3 --with pyarrow python - "$MARK" "$LAKE_BUCKET" <<'PY'
 import io, sys, boto3, pyarrow.parquet as pq
-mark = sys.argv[1]
+mark, bucket = sys.argv[1], sys.argv[2]
 s3 = boto3.client("s3", endpoint_url="http://127.0.0.1:18333", region_name="us-east-1")
 prefix = f"_lakefs/retention/gc/unified/{mark}/deleted/"
-keys = [o["Key"] for p in s3.get_paginator("list_objects_v2").paginate(Bucket="lake", Prefix=prefix)
+keys = [o["Key"] for p in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix)
         for o in p.get("Contents", []) if o["Key"].endswith(".parquet")]
 rows = []
 for k in keys:
-    t = pq.read_table(io.BytesIO(s3.get_object(Bucket="lake", Key=k)["Body"].read()))
+    t = pq.read_table(io.BytesIO(s3.get_object(Bucket=bucket, Key=k)["Body"].read()))
     rows += t.to_pylist()
-print(f"   {len(rows)} objects in the mark ({len(keys)} parquet files under lake/{prefix})")
+print(f"   {len(rows)} objects in the mark ({len(keys)} parquet files under {bucket}/{prefix})")
 for r in rows[:20]:
     print("   ", {k: v for k, v in r.items() if v is not None})
 if len(rows) > 20: print(f"    … and {len(rows) - 20} more")

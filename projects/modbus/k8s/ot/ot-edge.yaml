@@ -47,10 +47,22 @@ spec:
       labels:
         app: ot-edge
     spec:
+      # Security (2026-12-09, I7): the image's user (ot, uid/gid 10001), said here so the kubelet refuses root. Read-only
+      # root filesystem: socat's serial pair (/tmp/ttyV0, /tmp/ttyV1, links to /dev/pts) is the only thing written,
+      # on an emptyDir.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
       containers:
         - name: simulator
-          image: ghcr.io/elwarrior100/modbus-ot-edge:40f5a614cf2a142fba827d54958b022eaaa25b22
+          image: ghcr.io/elwarrior100/modbus-ot-edge:40f5a614cf2a142fba827d54958b022eaaa25b22@sha256:bcaec3b6bf69e48c4ae8a0fc09dfa279b7bec9e841dcf05eb9a823dd908bb7da   # pinned by digest
           imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
           env:
             - name: SCENARIOS_FILE
               value: /etc/ot/scenarios.yaml
@@ -85,7 +97,11 @@ spec:
             - name: scenarios
               mountPath: /etc/ot
               readOnly: true
+            - name: tmp
+              mountPath: /tmp
       volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 16Mi}
         - name: scenarios
           configMap:
             name: ot-scenarios

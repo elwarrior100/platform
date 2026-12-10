@@ -1,4 +1,5 @@
-# Nightly copy of the lake objects (SeaweedFS bucket "lake") to Object Storage (platform-lake-backup), so the
+# Nightly copy of the lake objects (the SeaweedFS bucket of the CURRENT lakeFS repository, LAKE_BUCKET from
+# envs/oracle/lake/lake.env) to Object Storage (platform-lake-backup), so the
 # lakeFS metadata in the pg_dump always has its objects somewhere off the VM disk. IN BUNDLES (ADR-016): copied one
 # object at a time, a lake of thousands of small files needed ~6k requests a night and broke the free 50k requests a
 # month. Now, each night:
@@ -10,6 +11,10 @@
 #   - write the new catalog (previous lines + the new ones; after a full, only the full's)
 # About 4 requests a night, plus one per extra part. Names are timestamps: nothing is ever overwritten, and the VM may neither overwrite nor
 # delete there; Object Storage itself deletes bundles and catalogs after 9 days (terraform/oracle/backups.tf). On success it posts lake_sync_success (OCI alarm when missing). Runs after pg-backup (02:30).
+# One copy per bucket (modbus ADR-021, yearly repository rotation): the bucket "lake" keeps the original layout
+# (bundles/<time>-..., catalog/<time>.txt.gz); any other bucket has its own folders, bundles/<bucket>/ and
+# catalog/<bucket>/, so a new bucket starts with no catalog = a FULL copy, and its catalog never mixes in the old keys.
+# The old bucket is simply no longer copied (the lifecycle rule deletes its bundles 9 days later).
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -50,6 +55,7 @@ spec:
               image: rclone/rclone:1.71.2@sha256:3103526c506266a9ecdf064efe99bf3677d92ef6407af124d8c56b4f49cbaa51
               envFrom: [{secretRef: {name: seaweedfs-s3}}]
               env:
+                - {name: LAKE_BUCKET, valueFrom: {configMapKeyRef: {name: lake-repository, key: LAKE_BUCKET}}}
                 # source: SeaweedFS S3 gateway (read-only key from the secret above)
                 - {name: RCLONE_CONFIG_LAKE_TYPE, value: s3}
                 - {name: RCLONE_CONFIG_LAKE_PROVIDER, value: SeaweedFS}
@@ -72,16 +78,19 @@ spec:
                   . /cfg/oci.env
                   B=oci:platform-lake-backup
                   NOW=$(date -u +%Y%m%dT%H%M%S)
+                  # where this bucket's copy lives (ADR-021): "lake" at the top, any other in its own folders
+                  if [ "$LAKE_BUCKET" = lake ]; then SUB=""; else SUB="$LAKE_BUCKET/"; fi
+                  echo "lake bucket: $LAKE_BUCKET (copy under bundles/$SUB and catalog/$SUB)"
                   cd /work
                   # the lake with sizes, "path<TAB>bytes" (in the cluster: free)
-                  rclone lsf -R --files-only --format ps --separator "$(printf '\t')" lake:lake | sort > lakesz.txt
+                  rclone lsf -R --files-only --format ps --separator "$(printf '\t')" "lake:$LAKE_BUCKET" | sort > lakesz.txt
                   cut -f1 lakesz.txt > lake.txt
                   # 1 request; an error fails the run. The VM's identity token can fail to renew for a moment (401, seen
                   # 2026-11-21): the FIRST call is retried before giving up
-                  for i in 1 2 3 4 5; do rclone lsf "$B/catalog/" > catalogs.txt && break; echo "OCI call failed (attempt $i), retry in 30 s" >&2; [ "$i" -lt 5 ] || exit 1; sleep 30; done
+                  for i in 1 2 3 4 5; do rclone lsf --files-only "$B/catalog/$SUB" > catalogs.txt && break; echo "OCI call failed (attempt $i), retry in 30 s" >&2; [ "$i" -lt 5 ] || exit 1; sleep 30; done
                   LATEST=$(sort catalogs.txt | tail -1)
                   : > catalog.txt
-                  [ -z "$LATEST" ] || rclone cat "$B/catalog/$LATEST" | gunzip > catalog.txt   # 1 request
+                  [ -z "$LATEST" ] || rclone cat "$B/catalog/$SUB$LATEST" | gunzip > catalog.txt   # 1 request
                   # The newest full is read from the CATALOG (the source of truth), not from the bundle listing: a full
                   # that failed half-way leaves bundles no catalog refers to, and must not count as this week's full
                   # (else the real one could expire after 9 days while still needed).
@@ -111,17 +120,17 @@ spec:
                     for P in part-*.txt; do
                       NUM=${P#part-}; NUM=${NUM%.txt}
                       BUNDLE="$NOW-$MODE-$NUM.tar.gz"
-                      rclone copy lake:lake files --files-from "$P" --transfers 4 -q       # in the cluster: free
+                      rclone copy "lake:$LAKE_BUCKET" files --files-from "$P" --transfers 4 -q       # in the cluster: free
                       tar -C files -czf bundle.tar.gz .
-                      rclone copyto bundle.tar.gz "$B/bundles/$BUNDLE"                        # 1 request
+                      rclone copyto bundle.tar.gz "$B/bundles/$SUB$BUNDLE"                    # 1 request
                       awk -v b="$BUNDLE" '{print $0 "\t" b}' "$P" >> newcat.txt
-                      echo "uploaded bundles/$BUNDLE ($(wc -l < "$P" | tr -d ' ') objects, $(du -h bundle.tar.gz | cut -f1))"
+                      echo "uploaded bundles/$SUB$BUNDLE ($(wc -l < "$P" | tr -d ' ') objects, $(du -h bundle.tar.gz | cut -f1))"
                       rm -rf files bundle.tar.gz
                     done
                     # written LAST: a catalog only ever lists parts that were all uploaded
                     { cat catalog.txt; cat newcat.txt; } | gzip > catalog.new.gz
-                    rclone copyto catalog.new.gz "$B/catalog/$NOW.txt.gz"                     # 1 request
-                    echo "uploaded catalog/$NOW.txt.gz"
+                    rclone copyto catalog.new.gz "$B/catalog/$SUB$NOW.txt.gz"                 # 1 request
+                    echo "uploaded catalog/$SUB$NOW.txt.gz"
                   else
                     echo "nothing new: no upload"
                   fi

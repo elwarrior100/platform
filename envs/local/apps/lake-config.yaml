@@ -1,0 +1,30 @@
+# The project's lakeFS repository name and bucket for this environment (envs/local/lake/lake.env, modbus ADR-021): one
+# ConfigMap "lake-repository" per namespace that uses them. Wave 1: before the writer (2) and Airflow (3). On a fresh
+# cluster the namespaces created by later apps (ops, backup) may not exist yet: the retry below creates them later,
+# and a pod that starts before its ConfigMap waits (CreateContainerConfigError) until it is there.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: lake-config
+  namespace: argocd
+  labels:
+    platform/git-source: "true"     # reads this repository: each environment sets which branch
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/elwarrior100/platform.git
+    targetRevision: main
+    path: envs/local/lake
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: data
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    # a fresh cluster waits ~1 h for images and the External Secrets webhook: keep retrying (ADR-028)
+    retry:
+      limit: 15
+      backoff: {duration: 30s, factor: 2, maxDuration: 10m}

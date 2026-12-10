@@ -3,9 +3,12 @@
 # at most). One pod, everything on localhost:
 #   fetch            newest complete dump set (_COMPLETE) from platform-backups: globals.sql + lakefs.dump
 #   postgres         scratch Postgres (sidecar)               <- globals + lakefs.dump restored into it
-#   seaweedfs        scratch SeaweedFS (sidecar, bucket lake)  <- the bundles of the newest catalog, unpacked (ADR-016)
+#   seaweedfs        scratch SeaweedFS (sidecar, bucket LAKE_BUCKET) <- the bundles of the newest catalog of that
+#                    bucket's copy, unpacked (ADR-016)
 #   lakefs           scratch lakeFS on those two (sidecar), same encryption key and admin key as the real one
-#   check            per repository: main's commit, then EVERY object on main read once (streamed, from the scratch
+#   check            the CURRENT repository (LAKEFS_REPOSITORY; modbus ADR-021: after a yearly rotation the dump still
+#                    holds the old, read-only one, whose bucket is no longer copied: it is listed, not checked):
+#                    main's commit, then EVERY object on main read once (streamed, from the scratch
 #                    SeaweedFS) and its MD5 compared with the checksum lakeFS recorded at write time; then
 #                    lake_drill_success = 1 (passed) or 0 (failed) to OCI Monitoring. Alarms: a 0, or nothing for 2 days
 # The live Postgres, SeaweedFS and lakeFS are never contacted (ops egress: DNS, metadata, OCI services, lakeFS API;
@@ -90,6 +93,7 @@ spec:
             - name: restore-objects
               image: rclone/rclone:1.71.2@sha256:3103526c506266a9ecdf064efe99bf3677d92ef6407af124d8c56b4f49cbaa51
               env:
+                - {name: LAKE_BUCKET, valueFrom: {configMapKeyRef: {name: lake-repository, key: LAKE_BUCKET}}}   # envs/oracle/lake/lake.env
                 - {name: RCLONE_CONFIG_OCI_TYPE, value: oracleobjectstorage}
                 - {name: RCLONE_CONFIG_OCI_PROVIDER, value: instance_principal_auth}
                 - {name: RCLONE_CONFIG_LAKE_TYPE, value: s3}
@@ -102,18 +106,20 @@ spec:
                   set -o pipefail                       # a failed download in a pipe fails the run
                   . /work/oci.env
                   B=oci:platform-lake-backup
+                  # the copy of the current bucket (lake-sync: "lake" at the top, any other in its own folders, ADR-021)
+                  if [ "$LAKE_BUCKET" = lake ]; then SUB=""; else SUB="$LAKE_BUCKET/"; fi
                   # bundles (ADR-016): the newest catalog says which bundles hold the copied objects; fetch only those
                   # (1 request each, a week at most since the last full one), unpack, load into the scratch SeaweedFS
                   # the VM's identity token can fail to renew for a moment (401, seen 2026-11-21): retry the FIRST
                   # call before calling the drill failed; a real failure still fails after ~2.5 min
-                  for i in 1 2 3 4 5; do CAT=$(rclone lsf "$B/catalog/" | sort | tail -1) && break; echo "OCI call failed (attempt $i), retry in 30 s" >&2; sleep 30; done
+                  for i in 1 2 3 4 5; do CAT=$(rclone lsf --files-only "$B/catalog/$SUB" | sort | tail -1) && break; echo "OCI call failed (attempt $i), retry in 30 s" >&2; sleep 30; done
                   [ -n "$CAT" ] || { echo "no catalog in the lake copy" >&2; exit 1; }
-                  rclone cat "$B/catalog/$CAT" | gunzip | cut -f2 | sort -u > /work/bundles.txt
-                  echo "catalog $CAT: $(wc -l < /work/bundles.txt | tr -d ' ') bundle(s)"
-                  while read -r b; do rclone cat "$B/bundles/$b" | tar -xz -C /stage; done < /work/bundles.txt
-                  rclone mkdir lake:lake
-                  rclone move /stage lake:lake --transfers 4 -q
-                  echo "objects restored into the scratch SeaweedFS: $(rclone size lake:lake --json)"
+                  rclone cat "$B/catalog/$SUB$CAT" | gunzip | cut -f2 | sort -u > /work/bundles.txt
+                  echo "catalog $SUB$CAT: $(wc -l < /work/bundles.txt | tr -d ' ') bundle(s)"
+                  while read -r b; do rclone cat "$B/bundles/$SUB$b" | tar -xz -C /stage; done < /work/bundles.txt
+                  rclone mkdir "lake:$LAKE_BUCKET"
+                  rclone move /stage "lake:$LAKE_BUCKET" --transfers 4 -q
+                  echo "objects restored into the scratch SeaweedFS ($LAKE_BUCKET): $(rclone size "lake:$LAKE_BUCKET" --json)"
               volumeMounts: [{name: work, mountPath: /work}, {name: tmp, mountPath: /tmp}, {name: stage, mountPath: /stage}]
               resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
               securityContext: {runAsUser: 65534, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}, readOnlyRootFilesystem: true}
@@ -149,6 +155,7 @@ spec:
               image: ghcr.io/oracle/oci-cli:latest@sha256:2127c2f50ee1353fa78cbf538ab91ffaccc0d02b6d0b4144530cef6ee69709f5
               env:
                 - {name: OCI_CLI_AUTH, value: instance_principal}
+                - {name: LAKEFS_REPOSITORY, valueFrom: {configMapKeyRef: {name: lake-repository, key: LAKEFS_REPOSITORY}}}
                 - {name: LAKEFS_ACCESS_KEY_ID, valueFrom: {secretKeyRef: {name: lakefs-auth, key: LAKEFS_ACCESS_KEY_ID}}}
                 - {name: LAKEFS_SECRET_ACCESS_KEY, valueFrom: {secretKeyRef: {name: lakefs-auth, key: LAKEFS_SECRET_ACCESS_KEY}}}
                 - {name: HOME, value: /tmp}
@@ -168,9 +175,13 @@ spec:
                       url = API + path + ("?" + urllib.parse.urlencode(q) if q else "")
                       return json.load(urllib.request.urlopen(urllib.request.Request(url, headers={"Authorization": AUTH}), timeout=60))
                   print("dump set:", open("/work/SET").read().strip())
-                  repos = [r["id"] for r in api("/repositories", amount=1000)["results"]]
-                  if not repos:
-                      print("FAIL: no repository in the restored lakeFS"); sys.exit(1)
+                  current = os.environ["LAKEFS_REPOSITORY"]
+                  listed_repos = [r["id"] for r in api("/repositories", amount=1000)["results"]]
+                  for other in sorted(set(listed_repos) - {current}):   # e.g. the old one, read-only for 30 days
+                      print(f"{other}: in the dump, not checked (its bucket is not in the lake copy)")
+                  if current not in listed_repos:
+                      print(f"FAIL: {current} is not in the restored lakeFS"); sys.exit(1)
+                  repos = [current]
                   failed = False
                   for repo in repos:
                       head = api(f"/repositories/{repo}/refs/main/commits", amount=1)["results"][0]

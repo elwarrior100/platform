@@ -98,6 +98,8 @@ workers:
     # the BI database (modbus ADR-022, S1): gold_daily copies each gold release there; optional, so without it the
     # task "serve" only says so and every other task is unaffected
     - {name: SERVING_DATABASE_URL, valueFrom: {secretKeyRef: {name: serving-db, key: SERVING_DATABASE_URL, optional: true}}}
+    # the project's lakeFS repository (envs/<env>/lake/lake.env, ConfigMap lake-repository in airflow; modbus ADR-021)
+    - {name: LAKEFS_REPOSITORY, valueFrom: {configMapKeyRef: {name: lake-repository, key: LAKEFS_REPOSITORY}}}
   kubernetes:                  # with the KubernetesExecutor these are the limits of each task pod
     resources:
       requests: {cpu: 100m, memory: 384Mi}

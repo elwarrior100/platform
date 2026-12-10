@@ -1,0 +1,13 @@
+# The project's lakeFS repository and its SeaweedFS bucket, for THIS environment: the only place they are written
+# (modbus ADR-021). Every component reads them from the ConfigMap "lake-repository" in its own namespace
+# (env LAKEFS_REPOSITORY, and LAKE_BUCKET where the bucket matters). A rotation (scripts/lakefs-rotate.sh) changes
+# lake.env, nothing else; scripts/check-lake-name.sh (CI) fails the build if the name appears anywhere else.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+generatorOptions:
+  disableNameSuffixHash: true     # a fixed name that manifests can refer to (pods read it when they start)
+  labels: {platform/lake-config: "true"}
+configMapGenerator:
+  - {name: lake-repository, namespace: ingest, envs: [lake.env]}     # the bronze writer
+  - {name: lake-repository, namespace: airflow, envs: [lake.env]}    # the DAG task pods
+  - {name: lake-repository, namespace: data, envs: [lake.env]}       # scripts that read it from the cluster

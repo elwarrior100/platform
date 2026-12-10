@@ -57,12 +57,16 @@ jobs:
             | awk '/action *= *"DELETE"/{d=1} d && /time_amount/{print $NF; exit}')
           echo "GC retention: $gc days, dump lifecycle: $dumps days"
           [ -n "$gc" ] && [ -n "$dumps" ] && [ "$gc" -ge "$dumps" ] || { echo "GC retention must be >= the dump lifecycle"; exit 1; }
+      - name: lakeFS repository name only in envs/<env>/lake/lake.env (modbus ADR-021, yearly rotation)
+        run: ./scripts/check-lake-name.sh
       - name: secrets (gitleaks, full history)
         run: gitleaks git . --no-banner --redact
       - name: kustomize (both environments)
         run: |
           kubectl kustomize envs/local/apps > /tmp/local.yaml
           kubectl kustomize envs/oracle/apps > /tmp/oracle.yaml
+          kubectl kustomize envs/local/lake > /tmp/local-lake.yaml     # the lake name ConfigMaps (modbus ADR-021)
+          kubectl kustomize envs/oracle/lake > /tmp/oracle-lake.yaml
           grep -c '^kind:' /tmp/local.yaml /tmp/oracle.yaml
       - name: manifests (kubeconform)
         run: |
@@ -71,7 +75,7 @@ jobs:
             -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
             platform/k8s projects platform/argocd/apps platform/argocd/projects \
             envs/local/secret-store envs/oracle/secret-store envs/oracle/backup envs/oracle/ops envs/oracle/lakefs-gc \
-            envs/local/ingress envs/oracle/ingress /tmp/local.yaml /tmp/oracle.yaml
+            envs/local/ingress envs/oracle/ingress /tmp/local.yaml /tmp/oracle.yaml /tmp/local-lake.yaml /tmp/oracle-lake.yaml
       - name: superset assets (no password in git; modbus ADR-026 C1)
         run: |
           # every database exported to platform/k8s/superset/assets must have its password masked (the import Job

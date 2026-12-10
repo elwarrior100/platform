@@ -353,3 +353,61 @@ resource "oci_monitoring_alarm" "job_checker_missing" {
   body                         = "ops/job-freshness posted nothing for 3 hours, so the backup, lake copy, drill and GC age alarms cannot fire. Check: kubectl -n ops get jobs; logs of the newest job-freshness job."
   repeat_notification_duration = "PT24H"
 }
+
+# The data the BI shows (2026-12-09, review finding I3): ops/pipeline-freshness posts these every 30 min. Windows of 1 h
+# or 3 h only (see above: [1d] reads too many datapoints); four alarms of one metric each read a few thousand a day.
+resource "oci_monitoring_alarm" "latest_stable_stale" {
+  compartment_id               = var.compartment_id
+  metric_compartment_id        = var.compartment_id
+  display_name                 = "platform: gold release (LATEST_STABLE) older than 30 h"
+  namespace                    = "platform_pipeline"
+  query                        = "latest_stable_age_hours[1h].min() > 30"
+  severity                     = "WARNING"
+  pending_duration             = "PT1H"
+  is_enabled                   = var.modbus_running
+  destinations                 = [oci_ons_notification_topic.alerts.id]
+  body                         = "The BI shows a gold release that ended more than 30 h ago: the nightly gold_daily failed, the G3 gave warn/fail (the pointer does not move), or a rollback froze the pointer. Check Airflow (gold_daily) and the logs of the newest ops/pipeline-freshness job (it says FROZEN when frozen). Runbook: gold releases."
+  repeat_notification_duration = "PT24H"
+}
+
+resource "oci_monitoring_alarm" "g1_rejected_batches" {
+  compartment_id               = var.compartment_id
+  metric_compartment_id        = var.compartment_id
+  display_name                 = "platform: batches refused by the G1 in the last 24 h"
+  namespace                    = "platform_pipeline"
+  query                        = "g1_rejected_batches_24h[1h].max() > 0"
+  severity                     = "WARNING"
+  pending_duration             = "PT5M"
+  is_enabled                   = var.modbus_running
+  destinations                 = [oci_ons_notification_topic.alerts.id]
+  body                         = "The G1 refused a batch: its rows are not in bronze (the report is in lakeFS under bronze/_rejected/<batch>/). Which batch: SELECT * FROM live.g1_batches WHERE status = 'fail' ORDER BY validated_at DESC (database ingest)."
+  repeat_notification_duration = "PT24H"
+}
+
+resource "oci_monitoring_alarm" "ml_predictions_stale" {
+  compartment_id               = var.compartment_id
+  metric_compartment_id        = var.compartment_id
+  display_name                 = "platform: ML predictions not updated for 6 h"
+  namespace                    = "platform_pipeline"
+  query                        = "ml_predictions_age_hours[1h].min() > 6"
+  severity                     = "WARNING"
+  pending_duration             = "PT1H"
+  is_enabled                   = var.modbus_running
+  destinations                 = [oci_ons_notification_topic.alerts.id]
+  body                         = "ml.predictions has no hour newer than 6 h: the ml_hourly DAG is failing or paused. Check Airflow (ml_hourly)."
+  repeat_notification_duration = "PT24H"
+}
+
+resource "oci_monitoring_alarm" "pipeline_check_missing" {
+  compartment_id               = var.compartment_id
+  metric_compartment_id        = var.compartment_id
+  display_name                 = "platform: pipeline freshness check not running"
+  namespace                    = "platform_pipeline"
+  query                        = "latest_stable_age_hours[3h].absent()"
+  severity                     = "WARNING"
+  pending_duration             = "PT1H"
+  is_enabled                   = var.modbus_running
+  destinations                 = [oci_ons_notification_topic.alerts.id]
+  body                         = "ops/pipeline-freshness posted nothing for 3 hours, so the gold, G1 and ML alarms cannot fire. Check: kubectl -n ops get jobs; logs of the newest pipeline-freshness job."
+  repeat_notification_duration = "PT24H"
+}
