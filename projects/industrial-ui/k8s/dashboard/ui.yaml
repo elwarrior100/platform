@@ -1,0 +1,58 @@
+# industrial-ui (modbus ADR-029, Phase 10): the factory's own page. One container: FastAPI (read-only API + SSE live
+# stream) that also serves the built React page. It reads Postgres only, with its own role ui_reader (gold and ml in
+# serving, live.readings in ingest; scripts/bootstrap-postgres-serving.sh), never another component's key.
+# Measured at ~59 MiB; the limit is 256 MiB (the budget of ADR-029).
+# The image comes from github.com/elwarrior100/industrial-ui (CI: tag = commit, pinned by digest here).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ui
+  namespace: dashboard
+  labels: {app: ui}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: ui}}
+  template:
+    metadata:
+      labels: {app: ui}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:            # the image's user (uid/gid 10001, Dockerfile of industrial-ui)
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: ui
+          image: ghcr.io/elwarrior100/industrial-ui:31e2de9ab37e51099bc776c214b3ea9ce01772d0@sha256:78e453440b951b77c44e1fc1c956c977c491287c6841a1a57c66fcb6c50ad4b4
+          imagePullPolicy: IfNotPresent
+          ports: [{name: http, containerPort: 8080}]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          envFrom:
+            - secretRef: {name: ui-reader}      # SERVING_DSN and LIVE_DSN, built from the vault (secrets.yaml)
+          readinessProbe:
+            httpGet: {path: /api/health, port: http}
+            periodSeconds: 15
+          livenessProbe:
+            httpGet: {path: /api/health, port: http}
+            periodSeconds: 60
+            failureThreshold: 3
+          resources:
+            requests: {cpu: 20m, memory: 96Mi}
+            limits: {memory: 256Mi}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: tmp, emptyDir: {sizeLimit: 16Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ui
+  namespace: dashboard
+spec:
+  selector: {app: ui}
+  ports: [{name: http, port: 8080, targetPort: http}]

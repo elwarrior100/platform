@@ -75,6 +75,33 @@ SQL
   echo "database superset and the reader superset_reader (schemas gold and ml only) ready"
 fi
 
+# industrial-ui (modbus ADR-029, Phase 10): the reader ui_reader, only where the Secret dashboard/ui-reader exists. It sees
+# the gold views and the ML predictions in serving (never "serving" nor "quality"), and live.readings in ingest (the live
+# stream): nothing else. statement_timeout 10s (one screen, not a report), at most 4 connections (the API keeps one
+# pool per database and one shared live query for every browser).
+if kubectl -n dashboard get secret ui-reader >/dev/null 2>&1; then
+  secret_value dashboard ui-reader UI_READER_PASSWORD | {
+    IFS= read -r pw || true
+    printf '%s\n' "$pw"
+    cat <<'SQL'
+SELECT format('CREATE ROLE ui_reader LOGIN PASSWORD %L', :'pw') WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'ui_reader') \gexec
+SELECT format('ALTER ROLE ui_reader PASSWORD %L', :'pw') \gexec
+ALTER ROLE ui_reader SET statement_timeout = '10s';
+ALTER ROLE ui_reader CONNECTION LIMIT 4;
+GRANT CONNECT ON DATABASE serving TO ui_reader;
+GRANT CONNECT ON DATABASE ingest TO ui_reader;
+\connect serving
+GRANT USAGE ON SCHEMA gold, ml TO ui_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA gold, ml TO ui_reader;
+ALTER DEFAULT PRIVILEGES FOR ROLE serving IN SCHEMA gold, ml GRANT SELECT ON TABLES TO ui_reader;
+\connect ingest
+GRANT USAGE ON SCHEMA live TO ui_reader;
+GRANT SELECT ON live.readings TO ui_reader;
+SQL
+  } | kubectl -n data exec -i postgres-0 -- sh -c 'read PW; psql -v ON_ERROR_STOP=1 -q -U postgres -d postgres -v pw="$PW" -f -'
+  echo "reader ui_reader ready (gold and ml in serving, live.readings in ingest)"
+fi
+
 # ops_monitor (2026-12-09, envs/oracle/ops/pipeline-freshness.yaml): read-only, the schema ml only (it reads the age of
 # ml.predictions). Only where the Secret ops/ops-monitor exists (the Oracle: the ops namespace has no local copy);
 # scripts/bootstrap-postgres-ingest.sh creates the role with the same password.

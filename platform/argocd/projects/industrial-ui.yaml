@@ -1,0 +1,19 @@
+# Argo CD project for industrial-ui (scaffolded by scripts/new-project.sh): its applications may deploy only into its own
+# namespaces, only from this repository, and nothing cluster-wide. Widen namespaceResourceWhitelist on purpose.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: industrial-ui
+  namespace: argocd
+spec:
+  description: "industrial-ui - TODO one line on what it does and its repository"
+  sourceRepos:
+    - https://github.com/elwarrior100/platform.git
+  destinations:
+    - {server: https://kubernetes.default.svc, namespace: dashboard}
+  clusterResourceWhitelist: []          # no cluster-wide resources (no namespaces, CRDs, ClusterRoles)
+  namespaceResourceWhitelist:
+    - {group: "", kind: "*"}
+    - {group: apps, kind: "*"}
+    - {group: batch, kind: "*"}
+    - {group: external-secrets.io, kind: ExternalSecret}
