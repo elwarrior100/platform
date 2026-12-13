@@ -1,0 +1,19 @@
+# Argo CD project for despesas (scaffolded by scripts/new-project.sh): its applications may deploy only into its own
+# namespaces, only from this repository, and nothing cluster-wide. Widen namespaceResourceWhitelist on purpose.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: despesas
+  namespace: argocd
+spec:
+  description: "Personal expenses: bank statements to a PostgreSQL database with RLS, API and page (github.com/elwarrior100/despesas-plataforma)"
+  sourceRepos:
+    - https://github.com/elwarrior100/platform.git
+  destinations:
+    - {server: https://kubernetes.default.svc, namespace: despesas}
+  clusterResourceWhitelist: []          # no cluster-wide resources (no namespaces, CRDs, ClusterRoles)
+  namespaceResourceWhitelist:
+    - {group: "", kind: "*"}
+    - {group: apps, kind: "*"}
+    - {group: batch, kind: "*"}
+    - {group: external-secrets.io, kind: ExternalSecret}

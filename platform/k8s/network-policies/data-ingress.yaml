@@ -16,6 +16,7 @@ spec:
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: airflow}}    # Airflow metadata
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: openmetadata}}
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: backup}}     # nightly pg_dump
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: despesas}}   # despesas: database despesas (API, migrate)
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: superset}}     # Superset: its metadata (superset)
                                                                                        # and the gold views (superset_reader)
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: mlflow}}       # MLflow: database mlflow

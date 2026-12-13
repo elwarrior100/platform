@@ -106,6 +106,15 @@ metadata:
 apiVersion: v1
 kind: Namespace
 metadata:
+  name: despesas
+  labels:
+    pod-security.kubernetes.io/enforce: baseline
+    platform/network-reviewed: "true"   # egress-allowlist: DNS and itself only (despesas, scripts/new-project.sh)
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
   name: dashboard
   labels:
     pod-security.kubernetes.io/enforce: baseline

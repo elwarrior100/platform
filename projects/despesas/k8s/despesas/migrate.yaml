@@ -1,0 +1,38 @@
+# despesas migrate: applies migrations, re-grants the views to despesas_app and refuses to drop a section some user still uses
+# (docs/deploy.md in the despesas repository). It needs the OWNER role. An Argo CD hook of the Sync phase, wave 1: it runs after the
+# ExternalSecrets (wave 0) and before the API (wave 2), so a new image is never started on an old schema. A PreSync hook would run
+# before the secrets exist on a fresh cluster and block the whole sync. BeforeHookCreation: a Job is immutable, so the old one is
+# deleted before the next sync creates it again (replaces the old ttlSecondsAfterFinished caveat).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: despesas-migrate
+  namespace: despesas
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  backoffLimit: 0
+  template:
+    metadata: {labels: {app: despesas-migrate}}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 50000, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: migrate
+          image: ghcr.io/elwarrior100/despesas-plataforma:3ead10f
+          imagePullPolicy: IfNotPresent
+          command: ["despesas", "migrate"]
+          env:
+            - {name: DESPESAS_CONFIG_DIR, value: /config}
+            - {name: TMPDIR, value: /tmp}
+            - name: DESPESAS_DB_URL                    # the OWNER role (despesas_owner)
+              valueFrom: {secretKeyRef: {name: despesas, key: owner-db-url}}
+          volumeMounts: [{name: config, mountPath: /config, readOnly: true}, {name: tmp, mountPath: /tmp}]
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 256Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+      volumes:
+        - {name: config, secret: {secretName: despesas-config}}
+        - {name: tmp, emptyDir: {sizeLimit: 64Mi}}

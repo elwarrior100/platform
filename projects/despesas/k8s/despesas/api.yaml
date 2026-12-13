@@ -1,0 +1,65 @@
+# The despesas API (FastAPI + the React page). One replica on purpose: "Run now" keeps its in-progress marker in the process.
+# The image is tagged with the despesas commit (ci.yml). Until it is published to GHCR it is imported by hand into the node
+# (scripts/rehearse_pod.sh in the despesas repository), hence imagePullPolicy IfNotPresent and no pull secret.
+# Not exposed on the tailnet yet (Ingress comes with Tailscale Services, a separate step): reach it with kubectl port-forward.
+# Backups: the platform nightly pg_dump (envs/oracle/backup/pg-backup.yaml) already dumps EVERY database, despesas included.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: despesas-api
+  namespace: despesas
+  labels: {app: despesas-api}
+  annotations: {argocd.argoproj.io/sync-wave: "2"}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: despesas-api}}
+  template:
+    metadata: {labels: {app: despesas-api}}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 50000, fsGroup: 50000, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: api
+          image: ghcr.io/elwarrior100/despesas-plataforma:3ead10f
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-m", "uvicorn", "--factory", "despesas.web.app:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]
+          ports: [{containerPort: 8000, name: http}]
+          env:
+            - {name: DESPESAS_CONFIG_DIR, value: /config}
+            - {name: DESPESAS_DATA_DIR, value: /data}
+            - {name: DESPESAS_MAX_UPLOAD_MB, value: "15"}
+            - {name: DESPESAS_PARSE_TIMEOUT_S, value: "120"}
+            - {name: TMPDIR, value: /tmp}
+            - name: DESPESAS_DB_URL                    # the APPLICATION role (despesas_app), never the owner: RLS depends on it
+              valueFrom: {secretKeyRef: {name: despesas, key: app-db-url}}
+            - name: DESPESAS_STORAGE_URL
+              valueFrom: {secretKeyRef: {name: despesas, key: storage-url, optional: true}}
+            - {name: AWS_ACCESS_KEY_ID, valueFrom: {secretKeyRef: {name: despesas, key: aws-access-key-id, optional: true}}}
+            - {name: AWS_SECRET_ACCESS_KEY, valueFrom: {secretKeyRef: {name: despesas, key: aws-secret-access-key, optional: true}}}
+            - {name: AWS_ENDPOINT_URL, valueFrom: {secretKeyRef: {name: despesas, key: aws-endpoint-url, optional: true}}}
+            - {name: AWS_REGION, valueFrom: {secretKeyRef: {name: despesas, key: aws-region, optional: true}}}
+            - name: ANTHROPIC_API_KEY
+              valueFrom: {secretKeyRef: {name: despesas, key: anthropic-api-key, optional: true}}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: data, mountPath: /data}
+            - {name: tmp, mountPath: /tmp}
+          readinessProbe: {httpGet: {path: /readyz, port: http}, periodSeconds: 10}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 30, failureThreshold: 3}
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+      volumes:
+        - {name: config, secret: {secretName: despesas-config}}
+        - {name: data, emptyDir: {sizeLimit: 512Mi}}
+        - {name: tmp, emptyDir: {sizeLimit: 256Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: despesas-api
+  namespace: despesas
+  annotations: {argocd.argoproj.io/sync-wave: "2"}
+spec:
+  selector: {app: despesas-api}
+  ports: [{name: http, port: 80, targetPort: http}]
