@@ -22,7 +22,7 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 50000, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: migrate
-          image: ghcr.io/elwarrior100/despesas-plataforma:5ca3c7c
+          image: ghcr.io/elwarrior100/despesas-plataforma:3b13a2a
           imagePullPolicy: IfNotPresent
           command: ["despesas", "migrate"]
           env:
