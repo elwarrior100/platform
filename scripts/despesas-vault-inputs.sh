@@ -5,7 +5,10 @@
 #   despesas-despesas-config  sections.yaml, types.yaml, budget.yaml of your private config directory
 #   despesas-despesas-config-merchants-1..3  merchants.yaml in three consecutive pieces ({"part": "..."}): the vault accepts at most
 #                             25600 characters per secret and merchants.yaml alone is ~20 KB. The ExternalSecrets glue the pieces back.
-# Usage: ./scripts/despesas-vault-inputs.sh --deploy-key PRIVATE_KEY_FILE --config CONFIG_DIR [--dry-run]
+#   airflow-despesas-config, airflow-despesas-config-merchants-1..3   the SAME four files again for the task pods: the admission rule
+#                             externalsecret-own-prefix lets the airflow namespace read only vault secrets named airflow-...
+# Usage: ./scripts/despesas-vault-inputs.sh [--deploy-key PRIVATE_KEY_FILE] --config CONFIG_DIR [--dry-run]
+#   without --deploy-key the git connection is left as it is in the vault (only the config secrets are written)
 #   --dry-run only checks the inputs and prints the key names and sizes; it does not touch the vault (no oci, no terraform).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -13,20 +16,24 @@ KEYFILE=""; CONFIG=""; DRY=0
 while [ $# -gt 0 ]; do case "$1" in
   --deploy-key) KEYFILE="$2"; shift 2;; --config) CONFIG="$2"; shift 2;; --dry-run) DRY=1; shift;;
   *) echo "unknown option: $1" >&2; exit 1;; esac; done
-[ -f "$KEYFILE" ] && [ -d "$CONFIG" ] || { echo "usage: $0 --deploy-key PRIVATE_KEY_FILE --config CONFIG_DIR [--dry-run]" >&2; exit 1; }
-grep -q "PRIVATE KEY" "$KEYFILE" || { echo "$KEYFILE does not look like a private key (it must be the file WITHOUT .pub)" >&2; exit 1; }
+[ -d "$CONFIG" ] || { echo "usage: $0 [--deploy-key PRIVATE_KEY_FILE] --config CONFIG_DIR [--dry-run]" >&2; exit 1; }
+if [ -n "$KEYFILE" ]; then
+  [ -f "$KEYFILE" ] && grep -q "PRIVATE KEY" "$KEYFILE" || { echo "$KEYFILE is not a private key file (it must be the file WITHOUT .pub)" >&2; exit 1; }
+fi
 for f in merchants.yaml sections.yaml types.yaml budget.yaml; do [ -f "$CONFIG/$f" ] || { echo "missing $CONFIG/$f" >&2; exit 1; }; done
 TMP="$(mktemp -d)"; chmod 700 "$TMP"; trap 'rm -rf "$TMP"' EXIT
 python3 - "$KEYFILE" "$CONFIG" "$TMP" <<'PY'
 import json, sys
 keyfile, config, tmp = sys.argv[1:]
-key = open(keyfile).read()
-if not key.endswith("\n"): key += "\n"
-conn = {"conn_type": "git", "host": "git@github.com:elwarrior100/despesas-plataforma.git",
-        "extra": {"private_key": key, "strict_host_key_checking": "accept-new"}}
-json.dump({"AIRFLOW_CONN_DESPESAS_GIT": json.dumps(conn)}, open(f"{tmp}/airflow-despesas-git.json", "w"))
+if keyfile:
+    key = open(keyfile).read()
+    if not key.endswith("\n"): key += "\n"
+    conn = {"conn_type": "git", "host": "git@github.com:elwarrior100/despesas-plataforma.git",
+            "extra": {"private_key": key, "strict_host_key_checking": "accept-new"}}
+    json.dump({"AIRFLOW_CONN_DESPESAS_GIT": json.dumps(conn)}, open(f"{tmp}/airflow-despesas-git.json", "w"))
 small = {n: open(f"{config}/{n}").read() for n in ("sections.yaml", "types.yaml", "budget.yaml")}
-json.dump(small, open(f"{tmp}/despesas-despesas-config.json", "w"))
+for prefix in ("despesas", "airflow"):          # airflow-...: the copy the task pods read (see the header)
+    json.dump(small, open(f"{tmp}/{prefix}-despesas-config.json", "w"))
 # merchants.yaml in 3 pieces of similar size, cut only between lines (any cut point glues back to the same text)
 lines = open(f"{config}/merchants.yaml").read().splitlines(keepends=True)
 total, parts, current = sum(map(len, lines)), [], ""
@@ -38,10 +45,12 @@ parts.append(current)
 assert len(parts) == 3 and "".join(parts) == open(f"{config}/merchants.yaml").read(), "split went wrong"
 assert all(len(x) <= 12000 for x in parts), "merchants.yaml is too big for 3 pieces: add a piece to the script and the ExternalSecrets"
 for i, part in enumerate(parts, 1):
-    json.dump({"part": part}, open(f"{tmp}/despesas-despesas-config-merchants-{i}.json", "w"))
+    for prefix in ("despesas", "airflow"):
+        json.dump({"part": part}, open(f"{tmp}/{prefix}-despesas-config-merchants-{i}.json", "w"))
 PY
 chmod 600 "$TMP"/*.json
-NAMES="airflow-despesas-git despesas-despesas-config despesas-despesas-config-merchants-1 despesas-despesas-config-merchants-2 despesas-despesas-config-merchants-3"
+NAMES=""; [ -n "$KEYFILE" ] && NAMES="airflow-despesas-git"
+for prefix in despesas airflow; do NAMES="$NAMES $prefix-despesas-config $prefix-despesas-config-merchants-1 $prefix-despesas-config-merchants-2 $prefix-despesas-config-merchants-3"; done
 for n in $NAMES; do
   python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(sys.argv[2], '->', ', '.join(f'{k} ({len(v)} chars)' for k, v in d.items()))" "$TMP/$n.json" "$n"
 done

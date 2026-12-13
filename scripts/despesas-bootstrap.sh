@@ -4,6 +4,7 @@
 #   ./scripts/despesas-bootstrap.sh            the vault (once, shared by both clusters):
 #     1. vault secret despesas-despesas {app-db-url, owner-db-url, storage-url, aws-*}, generated once. The two database
 #        passwords and the S3 key are random; the URLs point at the platform Postgres and SeaweedFS.
+#     1b. vault secret airflow-despesas-tasks: the subset of it the DAG task pods need (never the owner's URL)
 #     2. identity "despesas" (actions Read:despesas, Write:despesas, List:despesas: the bucket despesas and nothing else)
 #        added to the vault secret data-seaweedfs-s3-config (s3.json); a new version only if missing or the key changed.
 #     NOT created here, by hand: despesas-despesas-config (merchants.yaml, ... from your private config/) and
@@ -49,6 +50,30 @@ PY
     for _ in $(seq 1 30); do bundle "$NAME" >/dev/null 2>&1 && break; sleep 3; done
   else
     echo "vault: $NAME already exists"
+  fi
+
+  # 1b. the task pods' own copy (the airflow namespace may only read vault secrets named airflow-...): the application role and the
+  # storage key ONLY, never the owner's URL. Written again when it differs, so it follows despesas-despesas.
+  TASKS=airflow-despesas-tasks
+  bundle "$NAME" > "$TMP/despesas0.b64"; chmod 600 "$TMP/despesas0.b64"
+  bundle "$TASKS" > "$TMP/tasks0.b64" 2>/dev/null || : > "$TMP/tasks0.b64"; chmod 600 "$TMP/tasks0.b64"
+  python3 - "$TMP/despesas0.b64" "$TMP/tasks0.b64" "$COMPARTMENT" "$VAULT" "$KEY" "$TASKS" "$(secret_id "$TASKS")" "$TMP/tasks-body.json" "$TMP/tasks-mode" <<'PY'
+import base64, json, sys
+src_f, cur_f, comp, vault, key, name, sid, out, mode = sys.argv[1:]
+src = json.loads(base64.b64decode(open(src_f).read()))
+want = {k: src[k] for k in ("app-db-url", "storage-url", "aws-access-key-id", "aws-secret-access-key", "aws-endpoint-url", "aws-region")}
+cur = open(cur_f).read().strip()
+if cur and json.loads(base64.b64decode(cur)) == want:
+    print(f"vault: {name} already up to date"); sys.exit(0)
+content = base64.b64encode(json.dumps(want).encode()).decode()
+body = ({"secretId": sid, "secretContentContent": content} if sid else
+        {"compartmentId": comp, "vaultId": vault, "keyId": key, "secretName": name, "secretContentContent": content,
+         "description": "despesas: what the DAG task pods need (scripts/despesas-bootstrap.sh)"})
+json.dump(body, open(out, "w")); open(mode, "w").write("update-base64" if sid else "create-base64")
+print(f"vault: {'new version of' if sid else 'created'} {name}")
+PY
+  if [ -f "$TMP/tasks-body.json" ]; then
+    chmod 600 "$TMP/tasks-body.json"; oci vault secret "$(cat "$TMP/tasks-mode")" --from-json "file://$TMP/tasks-body.json" >/dev/null
   fi
 
   # 2. the identity in s3.json
