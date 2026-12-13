@@ -21,7 +21,7 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 50000, fsGroup: 50000, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: api
-          image: ghcr.io/elwarrior100/despesas-plataforma:3ead10f
+          image: ghcr.io/elwarrior100/despesas-plataforma:e0b063b
           imagePullPolicy: IfNotPresent
           command: ["python", "-m", "uvicorn", "--factory", "despesas.web.app:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]
           ports: [{containerPort: 8000, name: http}]
