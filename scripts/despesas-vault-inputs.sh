@@ -7,30 +7,40 @@
 #                             25600 characters per secret and merchants.yaml alone is ~20 KB. The ExternalSecrets glue the pieces back.
 #   airflow-despesas-config, airflow-despesas-config-merchants-1..3   the SAME four files again for the task pods: the admission rule
 #                             externalsecret-own-prefix lets the airflow namespace read only vault secrets named airflow-...
-# Usage: ./scripts/despesas-vault-inputs.sh [--deploy-key PRIVATE_KEY_FILE] --config CONFIG_DIR [--dry-run]
+#   despesas-despesas-ghcr, airflow-despesas-ghcr   {"dockerconfigjson": "..."}: the pull secret of the PRIVATE image (one per namespace, same rule).
+#                             Only with --ghcr-user and --ghcr-token-file: a classic token with ONLY read:packages (create it at github.com/settings/tokens).
+# Usage: ./scripts/despesas-vault-inputs.sh [--deploy-key PRIVATE_KEY_FILE] [--ghcr-user USER --ghcr-token-file FILE] --config CONFIG_DIR [--dry-run]
 #   without --deploy-key the git connection is left as it is in the vault (only the config secrets are written)
 #   --dry-run only checks the inputs and prints the key names and sizes; it does not touch the vault (no oci, no terraform).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-KEYFILE=""; CONFIG=""; DRY=0
+KEYFILE=""; CONFIG=""; DRY=0; GHCR_USER=""; GHCR_TOKEN=""
 while [ $# -gt 0 ]; do case "$1" in
   --deploy-key) KEYFILE="$2"; shift 2;; --config) CONFIG="$2"; shift 2;; --dry-run) DRY=1; shift;;
+  --ghcr-user) GHCR_USER="$2"; shift 2;; --ghcr-token-file) GHCR_TOKEN="$2"; shift 2;;
   *) echo "unknown option: $1" >&2; exit 1;; esac; done
 [ -d "$CONFIG" ] || { echo "usage: $0 [--deploy-key PRIVATE_KEY_FILE] --config CONFIG_DIR [--dry-run]" >&2; exit 1; }
+[ -z "$GHCR_USER$GHCR_TOKEN" ] || { [ -n "$GHCR_USER" ] && [ -f "$GHCR_TOKEN" ]; } || { echo "--ghcr-user and --ghcr-token-file go together (the token in a file)" >&2; exit 1; }
 if [ -n "$KEYFILE" ]; then
   [ -f "$KEYFILE" ] && grep -q "PRIVATE KEY" "$KEYFILE" || { echo "$KEYFILE is not a private key file (it must be the file WITHOUT .pub)" >&2; exit 1; }
 fi
 for f in merchants.yaml sections.yaml types.yaml budget.yaml; do [ -f "$CONFIG/$f" ] || { echo "missing $CONFIG/$f" >&2; exit 1; }; done
 TMP="$(mktemp -d)"; chmod 700 "$TMP"; trap 'rm -rf "$TMP"' EXIT
-python3 - "$KEYFILE" "$CONFIG" "$TMP" <<'PY'
-import json, sys
-keyfile, config, tmp = sys.argv[1:]
+python3 - "$KEYFILE" "$CONFIG" "$TMP" "$GHCR_USER" "$GHCR_TOKEN" <<'PY'
+import base64, json, sys
+keyfile, config, tmp, ghcr_user, ghcr_token = sys.argv[1:]
 if keyfile:
     key = open(keyfile).read()
     if not key.endswith("\n"): key += "\n"
     conn = {"conn_type": "git", "host": "git@github.com:elwarrior100/despesas-plataforma.git",
             "extra": {"private_key": key, "strict_host_key_checking": "accept-new"}}
     json.dump({"AIRFLOW_CONN_DESPESAS_GIT": json.dumps(conn)}, open(f"{tmp}/airflow-despesas-git.json", "w"))
+if ghcr_user:
+    token = open(ghcr_token).read().strip()
+    auth = base64.b64encode(f"{ghcr_user}:{token}".encode()).decode()
+    docker = json.dumps({"auths": {"ghcr.io": {"username": ghcr_user, "password": token, "auth": auth}}})
+    for name in ("despesas-despesas-ghcr", "airflow-despesas-ghcr"):
+        json.dump({"dockerconfigjson": docker}, open(f"{tmp}/{name}.json", "w"))
 small = {n: open(f"{config}/{n}").read() for n in ("sections.yaml", "types.yaml", "budget.yaml")}
 for prefix in ("despesas", "airflow"):          # airflow-...: the copy the task pods read (see the header)
     json.dump(small, open(f"{tmp}/{prefix}-despesas-config.json", "w"))
@@ -50,6 +60,7 @@ for i, part in enumerate(parts, 1):
 PY
 chmod 600 "$TMP"/*.json
 NAMES=""; [ -n "$KEYFILE" ] && NAMES="airflow-despesas-git"
+[ -n "$GHCR_USER" ] && NAMES="$NAMES despesas-despesas-ghcr airflow-despesas-ghcr"
 for prefix in despesas airflow; do NAMES="$NAMES $prefix-despesas-config $prefix-despesas-config-merchants-1 $prefix-despesas-config-merchants-2 $prefix-despesas-config-merchants-3"; done
 for n in $NAMES; do
   python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(sys.argv[2], '->', ', '.join(f'{k} ({len(v)} chars)' for k, v in d.items()))" "$TMP/$n.json" "$n"

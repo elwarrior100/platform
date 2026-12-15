@@ -20,6 +20,7 @@ spec:
       restartPolicy: Never
       automountServiceAccountToken: false
       securityContext: {runAsNonRoot: true, runAsUser: 50000, seccompProfile: {type: RuntimeDefault}}
+      imagePullSecrets: [{name: despesas-ghcr}]     # the image is a private GHCR package (published by the despesas repository's publish workflow)
       containers:
         - name: migrate
           image: ghcr.io/elwarrior100/despesas-plataforma:3b13a2a
