@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Scaffolds a new project on the platform (ADR-010): one Argo CD project, one namespace per component, closed network
 # policies and a manifests folder per component, which the "projects" ApplicationSet picks up on its own.
-#   1. platform/argocd/projects/<project>.yaml (+ kustomization): only its namespaces, no cluster-wide resources
+#   1. platform/argocd/projects/<project>.yaml (+ kustomization): only its namespaces, no cluster-wide resources;
+#      and each namespace added to the destinations of the platform project (it applies the shared network policies)
 #   2. platform/k8s/00-namespaces.yaml: each namespace with Pod Security labels and platform/network-reviewed
 #   3. platform/k8s/network-policies/egress-allowlists.yaml: each namespace may reach DNS and itself, nothing else
 #      (no internet, no other namespace, no cloud metadata endpoint): open what it needs, on purpose, later
@@ -55,6 +56,21 @@ python3 - "$PROJECT" <<'PY'
 import sys
 p = "platform/argocd/projects/kustomization.yaml"; s = open(p).read()
 s = s.replace("resources:\n", f"resources:\n  - {sys.argv[1]}.yaml\n", 1)
+open(p, "w").write(s)
+PY
+
+# 1b. the platform project applies the shared network-policies and secrets apps, which now write into these namespaces
+# too: without them in its destinations Argo CD refuses the WHOLE sync ("namespace X is not permitted in project
+# 'platform'"), and every namespace's policies stop updating (it happened with dashboard and despesas, 13-12)
+python3 - "$PROJECT" "$@" <<'PY'
+import sys
+p = "platform/argocd/projects/platform.yaml"; s = open(p).read()
+anchor = '    - {server: https://kubernetes.default.svc, namespace: ""}'
+assert anchor in s, "platform.yaml: cluster-scoped destination line not found"
+for c in sys.argv[2:]:
+    line = f"    - {{server: https://kubernetes.default.svc, namespace: {c}}}"
+    if line not in s:
+        s = s.replace(anchor, f"{line}   # network policies of the project {sys.argv[1]}\n{anchor}", 1)
 open(p, "w").write(s)
 PY
 

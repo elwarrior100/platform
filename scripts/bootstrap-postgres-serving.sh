@@ -42,6 +42,12 @@ CREATE TABLE IF NOT EXISTS quality.latency_runs (
     measured_at TIMESTAMPTZ NOT NULL DEFAULT now(), env TEXT NOT NULL, via TEXT NOT NULL, runs INTEGER NOT NULL,
     median_s DOUBLE PRECISION, p95_s DOUBLE PRECISION, max_s DOUBLE PRECISION, screen_p95_s DOUBLE PRECISION);
 ALTER TABLE quality.latency_runs OWNER TO serving;
+-- modbus ADR-030: one row per daily audit of the lakeFS main (lake_housekeeping.audit_main, silver/audit.py), written
+-- BEFORE the task fails; envs/oracle/ops/pipeline-freshness.yaml reads the newest (alarms lake_audit_*)
+CREATE TABLE IF NOT EXISTS quality.lake_audit (
+    audited_at TIMESTAMPTZ NOT NULL DEFAULT now(), since_hours DOUBLE PRECISION NOT NULL, commits INTEGER NOT NULL,
+    findings INTEGER NOT NULL, hooks_reinstalled INTEGER NOT NULL, detail JSONB NOT NULL);
+ALTER TABLE quality.lake_audit OWNER TO serving;
 GRANT USAGE ON SCHEMA gold, quality TO grafana_serving;
 GRANT SELECT ON ALL TABLES IN SCHEMA gold, quality TO grafana_serving;
 ALTER DEFAULT PRIVILEGES FOR ROLE serving IN SCHEMA gold, quality GRANT SELECT ON TABLES TO grafana_serving;
@@ -118,8 +124,10 @@ GRANT CONNECT ON DATABASE serving TO ops_monitor;
 \connect serving
 GRANT USAGE ON SCHEMA ml TO ops_monitor;
 GRANT SELECT ON ALL TABLES IN SCHEMA ml TO ops_monitor;
+GRANT USAGE ON SCHEMA quality TO ops_monitor;
+GRANT SELECT ON quality.lake_audit TO ops_monitor;   -- the lakeFS audit row only (modbus ADR-030)
 ALTER DEFAULT PRIVILEGES FOR ROLE serving IN SCHEMA ml GRANT SELECT ON TABLES TO ops_monitor;
 SQL
   } | kubectl -n data exec -i postgres-0 -- sh -c 'read PW; psql -v ON_ERROR_STOP=1 -q -U postgres -d postgres -v pw="$PW" -f -'
-  echo "role ops_monitor ready in serving (schema ml only)"
+  echo "role ops_monitor ready in serving (schema ml, and quality.lake_audit)"
 fi

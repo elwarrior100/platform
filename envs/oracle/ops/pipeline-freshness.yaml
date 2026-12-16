@@ -6,8 +6,11 @@
 #                            a night failed, the G3 gave warn/fail (the pointer does not move), or a rollback froze it.
 #   g1_rejected_batches_24h  batches the G1 refused in the last 24 h (live.g1_batches): their rows are not in bronze.
 #   ml_predictions_age_hours hours since the newest hour in ml.predictions (ml_hourly writes every hour).
+#   lake_audit_findings      writes to lakeFS main without their owner's metadata mark in the newest daily audit
+#                            (modbus ADR-030, quality.lake_audit). Normal: 0.
+#   lake_audit_age_hours     hours since that audit ran (lake_housekeeping at 03:30 UTC). Above 28 h: it stopped.
 # Reads only: the lakeFS key (as silver-freshness) and the read-only role ops_monitor (SELECT on live.g1_batches in
-# ingest and on ml.predictions in serving; scripts/bootstrap-postgres-*.sh). psql runs in an init container with the
+# ingest, on ml.predictions and quality.lake_audit in serving; scripts/bootstrap-postgres-*.sh). psql runs in an init container with the
 # Postgres image the node already has (no new image to pull); the OCI CLI posts.
 apiVersion: batch/v1
 kind: CronJob
@@ -43,7 +46,8 @@ spec:
                   for _ in 1 2 3 4 5 6; do pg_isready -q && break; sleep 3; done   # network policies reach a new pod after a few s
                   psql -d ingest -AtX -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM live.g1_batches WHERE status = 'fail' AND validated_at > now() - interval '24 hours'" > /work/rejected
                   psql -d serving -AtX -v ON_ERROR_STOP=1 -c "SELECT coalesce(round(extract(epoch FROM now() - max(hour_utc)) / 3600, 1), 99999) FROM ml.predictions" > /work/ml_age
-                  echo "rejected batches (24 h): $(cat /work/rejected); ml predictions age: $(cat /work/ml_age) h"
+                  psql -d serving -AtX -v ON_ERROR_STOP=1 -F ' ' -c "SELECT coalesce((SELECT findings FROM quality.lake_audit ORDER BY audited_at DESC LIMIT 1), 0), coalesce(round(extract(epoch FROM now() - (SELECT max(audited_at) FROM quality.lake_audit)) / 3600, 1), 99999)" > /work/audit
+                  echo "rejected batches (24 h): $(cat /work/rejected); ml predictions age: $(cat /work/ml_age) h; lake audit (findings, age h): $(cat /work/audit)"
               resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
               securityContext: {runAsUser: 70, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}, readOnlyRootFilesystem: true}
               volumeMounts: [{name: work, mountPath: /work}]
@@ -84,13 +88,14 @@ spec:
                   PY
                   )
                   AGE=${STABLE%% *}; REJ=$(cat /work/rejected); ML=$(cat /work/ml_age)
+                  AUD=$(cat /work/audit); AUD_FIND=${AUD%% *}; AUD_AGE=${AUD#* }
                   echo "LATEST_STABLE: ${STABLE#* } (${AGE} h after the end of its day); rejected: $REJ; ml age: $ML h"
                   for _ in 1 2 3 4 5 6; do MD=$(python3 -c 'import json,urllib.request; d=json.load(urllib.request.urlopen(urllib.request.Request("http://169.254.169.254/opc/v2/instance/", headers={"Authorization": "Bearer Oracle"}), timeout=10)); print(d["compartmentId"], d["canonicalRegionName"])' 2>/dev/null) && break; sleep 5; done; [ -n "$MD" ] || { echo "instance metadata unreachable" >&2; exit 1; }
                   COMP=${MD% *}; REGION=${MD#* }; NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
                   point() { printf '{"namespace":"platform_pipeline","compartmentId":"%s","name":"%s","dimensions":{"cluster":"oracle"},"datapoints":[{"timestamp":"%s","value":%s}]}' "$COMP" "$1" "$NOW" "$2"; }
                   oci monitoring metric-data post --endpoint "https://telemetry-ingestion.$REGION.oraclecloud.com" \
-                    --metric-data "[$(point latest_stable_age_hours "$AGE"),$(point g1_rejected_batches_24h "$REJ"),$(point ml_predictions_age_hours "$ML")]" >/dev/null
-                  echo "posted latest_stable_age_hours=$AGE g1_rejected_batches_24h=$REJ ml_predictions_age_hours=$ML"
+                    --metric-data "[$(point latest_stable_age_hours "$AGE"),$(point g1_rejected_batches_24h "$REJ"),$(point ml_predictions_age_hours "$ML"),$(point lake_audit_findings "$AUD_FIND"),$(point lake_audit_age_hours "$AUD_AGE")]" >/dev/null
+                  echo "posted latest_stable_age_hours=$AGE g1_rejected_batches_24h=$REJ ml_predictions_age_hours=$ML lake_audit_findings=$AUD_FIND lake_audit_age_hours=$AUD_AGE"
               resources: {requests: {cpu: 20m, memory: 64Mi}, limits: {memory: 256Mi}}
               securityContext: {runAsUser: 1000, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}, readOnlyRootFilesystem: true}
               volumeMounts: [{name: tmp, mountPath: /tmp}, {name: work, mountPath: /work, readOnly: true}]

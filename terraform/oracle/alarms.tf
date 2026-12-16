@@ -411,3 +411,35 @@ resource "oci_monitoring_alarm" "pipeline_check_missing" {
   body                         = "ops/pipeline-freshness posted nothing for 3 hours, so the gold, G1 and ML alarms cannot fire. Check: kubectl -n ops get jobs; logs of the newest pipeline-freshness job."
   repeat_notification_duration = "PT24H"
 }
+
+# The daily audit of the lakeFS main (modbus ADR-030, option A: detection instead of identities). Every component
+# shares the admin key, so the hooks cannot tell WHO wrote; each pipeline write carries its own metadata mark, and the
+# audit flags writes without it. pipeline-freshness posts the newest audit's count (quality.lake_audit).
+resource "oci_monitoring_alarm" "lake_audit_findings" {
+  compartment_id               = var.compartment_id
+  metric_compartment_id        = var.compartment_id
+  display_name                 = "platform: write to lakeFS main without its owner's mark"
+  namespace                    = "platform_pipeline"
+  query                        = "lake_audit_findings[1h].max() > 0"
+  severity                     = "CRITICAL"
+  pending_duration             = "PT5M"
+  is_enabled                   = var.modbus_running
+  destinations                 = [oci_ons_notification_topic.alerts.id]
+  body                         = "The daily lakeFS audit found commits on main that changed hooks, releases, ML models, gold or silver without the metadata mark of the pipeline that owns that path. Evidence (commit, path, message): Airflow, lake_housekeeping, task audit_main (lines 'ESCRITA SEM DONO'), or the detail column of the newest row in quality.lake_audit. Runbook: modbus ADR-030."
+  repeat_notification_duration = "PT24H"
+}
+
+# The audit itself must keep running: more than 28 h since the last row (it runs daily at 03:30 UTC).
+resource "oci_monitoring_alarm" "lake_audit_missing" {
+  compartment_id               = var.compartment_id
+  metric_compartment_id        = var.compartment_id
+  display_name                 = "platform: lakeFS audit not run for 28 h"
+  namespace                    = "platform_pipeline"
+  query                        = "lake_audit_age_hours[1h].min() > 28"
+  severity                     = "WARNING"
+  pending_duration             = "PT1H"
+  is_enabled                   = var.modbus_running
+  destinations                 = [oci_ons_notification_topic.alerts.id]
+  body                         = "No lakeFS audit recorded for more than 28 h: lake_housekeeping did not run, or audit_main could not write quality.lake_audit. Check Airflow (lake_housekeeping) and the logs of the newest ops/pipeline-freshness job."
+  repeat_notification_duration = "PT24H"
+}
