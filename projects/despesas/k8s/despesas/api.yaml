@@ -1,7 +1,7 @@
 # The despesas API (FastAPI + the React page). One replica on purpose: "Run now" keeps its in-progress marker in the process.
 # The image is tagged with the despesas commit (7 characters, published by the despesas repository's publish.yml). Until it is published to GHCR it is imported by hand into the node
 # (scripts/rehearse_pod.sh in the despesas repository), hence imagePullPolicy IfNotPresent; on Oracle the image comes from the private GHCR package through the pull secret despesas-ghcr.
-# Not exposed on the tailnet yet (Ingress comes with Tailscale Services, a separate step): reach it with kubectl port-forward.
+# Oracle: https://despesas.taila669aa.ts.net (Ingress in envs/oracle/ingress, Tailscale Service svc:despesas); locally: kubectl port-forward.
 # Backups: the platform nightly pg_dump (envs/oracle/backup/pg-backup.yaml) already dumps EVERY database, despesas included.
 apiVersion: apps/v1
 kind: Deployment

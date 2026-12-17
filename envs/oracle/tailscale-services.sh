@@ -13,7 +13,7 @@
 set -euo pipefail
 HOST=platform-oracle
 TAILNET=taila669aa.ts.net
-SERVICES="airflow grafana argocd lakefs openmetadata superset"
+SERVICES="airflow grafana argocd lakefs openmetadata superset despesas"
 
 if [ "${1:-}" != "--check" ]; then
   # shellcheck disable=SC2087   # the remote script is meant to expand SERVICES here, on the Mac

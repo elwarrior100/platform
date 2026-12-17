@@ -150,3 +150,28 @@ spec:
             pathType: Prefix
             backend:
               service: {name: superset, port: {number: 8088}}
+---
+# despesas (personal finance: API and page, despesas repository ADR-012): https://despesas.taila669aa.ts.net (fallback http://despesas.100.108.9.15.sslip.io)
+# Only your tailnet reaches it; the page and the API ask for a bearer token (`despesas user token`), nothing is public.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: despesas
+  namespace: despesas
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: despesas.100.108.9.15.sslip.io
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: {name: despesas-api, port: {number: 80}}
+    - host: despesas.taila669aa.ts.net
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: {name: despesas-api, port: {number: 80}}
