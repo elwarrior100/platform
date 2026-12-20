@@ -45,7 +45,7 @@ config:
     # despesas (private repository): cloned over SSH with a read-only deploy key. The connection despesas_git comes from the
     # environment variable AIRFLOW_CONN_DESPESAS_GIT of the dag processor (Secret despesas-git, from the vault: platform/k8s/secrets/
     # despesas-tasks.yaml). tracking_ref is a despesas commit and DESPESAS_IMAGE below the image built from the SAME commit.
-    dag_bundle_config_list: '[{"name": "modbus", "classpath": "airflow.providers.git.bundles.git.GitDagBundle", "kwargs": {"repo_url": "https://github.com/elwarrior100/modbus_data_plataform.git", "tracking_ref": "3ce18fdf82d574ce3d557c2f84cb074fcd244ada", "subdir": "pipelines/dags", "refresh_interval": 600}}, {"name": "despesas", "classpath": "airflow.providers.git.bundles.git.GitDagBundle", "kwargs": {"git_conn_id": "despesas_git", "repo_url": "git@github.com:elwarrior100/despesas-plataforma.git", "tracking_ref": "6c311c87c35096541e95258871b21f7d9bb37125", "subdir": "dags", "refresh_interval": 600}}]'
+    dag_bundle_config_list: '[{"name": "modbus", "classpath": "airflow.providers.git.bundles.git.GitDagBundle", "kwargs": {"repo_url": "https://github.com/elwarrior100/modbus_data_plataform.git", "tracking_ref": "3ce18fdf82d574ce3d557c2f84cb074fcd244ada", "subdir": "pipelines/dags", "refresh_interval": 600}}, {"name": "despesas", "classpath": "airflow.providers.git.bundles.git.GitDagBundle", "kwargs": {"git_conn_id": "despesas_git", "repo_url": "git@github.com:elwarrior100/despesas-plataforma.git", "tracking_ref": "0efd3440fe901bb8add02491aedafe6584c93248", "subdir": "dags", "refresh_interval": 600}}]'
 
 # Metadata database: the "airflow" database in the platform PostgreSQL (role prepared by scripts/install-airflow.sh;
 # the connection Secret comes from the vault through the External Secrets Operator)
@@ -116,7 +116,7 @@ env:
   # Image the modbus tasks run in (published by that repository's CI, tag = commit SHA, pinned by digest). Bump both to deploy new code.
   - {name: MODBUS_PIPELINES_IMAGE, value: "ghcr.io/elwarrior100/modbus-pipelines:3ce18fdf82d574ce3d557c2f84cb074fcd244ada@sha256:4269bedf24c75ffa10c47b127fb36bb2ae854b27da17d450ba63f92d1e84c73e"}
   # Image the despesas tasks run in (that repository's CI, tag = commit SHA). Imported by hand while it is not published.
-  - {name: DESPESAS_IMAGE, value: "ghcr.io/elwarrior100/despesas-plataforma:6c311c8"}
+  - {name: DESPESAS_IMAGE, value: "ghcr.io/elwarrior100/despesas-plataforma:0efd344"}
 
 # Task pods disappear when they finish: logs must live on a volume. The volume is created by
 # platform/k8s/airflow/logs-pvc.yaml (the chart would ask for ReadWriteMany, which local-path does not support).

@@ -23,7 +23,7 @@ spec:
       imagePullSecrets: [{name: despesas-ghcr}]     # the image is a private GHCR package (published by the despesas repository's publish workflow)
       containers:
         - name: migrate
-          image: ghcr.io/elwarrior100/despesas-plataforma:6c311c8
+          image: ghcr.io/elwarrior100/despesas-plataforma:0efd344
           imagePullPolicy: IfNotPresent
           command: ["despesas", "migrate"]
           env:
