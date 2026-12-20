@@ -32,4 +32,4 @@
 	],
 }
 // Also defined only in the console (Services page): svc:airflow, svc:grafana, svc:argocd, svc:lakefs,
-// svc:openmetadata, svc:superset, svc:despesas, each port tcp:443 and tag tag:platform; and the machine platform-oracle tagged tag:platform.
+// svc:openmetadata, svc:superset, svc:despesas, svc:industrial, each port tcp:443 and tag tag:platform; and the machine platform-oracle tagged tag:platform.
