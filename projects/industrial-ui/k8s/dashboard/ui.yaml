@@ -25,7 +25,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: ui
-          image: ghcr.io/elwarrior100/industrial-ui:663512130bdaf61163cc67448c092f989d705e75@sha256:0ff692e263cc35a7c0081eaa0c8f025fca37e4a1e25cbfdf1952584b8e623aea
+          image: ghcr.io/elwarrior100/industrial-ui:bbabbe1810bfbec7df61210af2048c21fd5cf8c1@sha256:a9b966a82fd1196201692343970a1fe888207ff43bcfac48e05884480f3073aa
           imagePullPolicy: IfNotPresent
           ports: [{name: http, containerPort: 8080}]
           securityContext:
