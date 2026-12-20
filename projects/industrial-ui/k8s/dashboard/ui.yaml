@@ -3,6 +3,7 @@
 # serving, live.readings in ingest; scripts/bootstrap-postgres-serving.sh), never another component's key.
 # Measured at ~59 MiB; the limit is 256 MiB (the budget of ADR-029).
 # The image comes from github.com/elwarrior100/industrial-ui (CI: tag = commit, pinned by digest here).
+# Oracle: https://industrial.taila669aa.ts.net (Ingress in envs/oracle/ingress, Tailscale Service svc:industrial); locally: kubectl port-forward.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -24,7 +25,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: ui
-          image: ghcr.io/elwarrior100/industrial-ui:50867229f51190ba5f67730b7b5363039a689969@sha256:80e9398d21a1a529f28cbcc7104a044af11a55658bda52b3f9d8563ccde2dbf0
+          image: ghcr.io/elwarrior100/industrial-ui:6c16132376f302f561f7aaf8488f6fce4661c30a@sha256:987ea328b31b9650ff3e72a3efebf523b64a2127a936ef5872dd06a8f6b105ef
           imagePullPolicy: IfNotPresent
           ports: [{name: http, containerPort: 8080}]
           securityContext:
