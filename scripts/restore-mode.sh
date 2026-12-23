@@ -40,6 +40,12 @@ check() {
   fi
   out=$(printf '%s\n' "$out" | grep -v -e '=$' -e '^$' | cut -d= -f1 | tr '\n' ' ' || true)
   [ -z "$out" ] || { echo "NOT SAFE: auto-sync still on: $out" >&2; bad=1; }
+  # 1b. ApplicationSets: o template também não pode ter auto-sync (R1 follow-up, 2026-12-23)
+  if ! out=$(kubectl -n argocd get applicationsets -o jsonpath='{range .items[*]}{.metadata.name}={.spec.template.spec.syncPolicy.automated}{"\n"}{end}'); then
+    echo "NOT SAFE: cannot read the ApplicationSets" >&2; return 1
+  fi
+  out=$(printf '%s\n' "$out" | grep -v -e '=$' -e '^$' | cut -d= -f1 | tr '\n' ' ' || true)
+  [ -z "$out" ] || { echo "NOT SAFE: ApplicationSet templates still auto-sync: $out" >&2; bad=1; }
   # 2. the writers: absent (NotFound: not installed in this cluster) is fine; any OTHER error is not
   for w in $WRITERS; do
     ns=${w%/*}; d=${w#*/}
@@ -79,8 +85,9 @@ case "${1:-}" in
     # the project apps (ingest, ot, ...) come from ApplicationSets: their controller re-applies the template, auto-sync
     # included, so the template loses it too (the root app puts it back from git on `off`)
     for s in $(kubectl -n argocd get applicationsets -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}'); do
+      # R1 follow-up (2026-12-23): sem || true — um patch falhado DEVE abortar (fail-closed).
       kubectl -n argocd patch applicationset "$s" --type json \
-        -p '[{"op":"remove","path":"/spec/template/spec/syncPolicy/automated"}]' >/dev/null 2>&1 || true
+        -p '[{"op":"remove","path":"/spec/template/spec/syncPolicy/automated"}]' >/dev/null
     done
     for a in $(apps); do
       kubectl -n argocd patch application "$a" --type merge -p '{"spec":{"syncPolicy":{"automated":null}}}' >/dev/null
@@ -107,7 +114,13 @@ case "${1:-}" in
         kubectl -n "$ns" patch cronjob "$cj" --type merge -p '{"spec":{"suspend":true}}' >/dev/null && echo "suspended cronjob: $c"
       fi
     done
-    echo "restore mode ON: restore the databases (scripts/restore-databases.sh) and the lake, then: $0 off"
+    # R1 follow-up (2026-12-23): só declara ON depois de o check passar (fail-closed).
+    if check; then
+      echo "restore mode ON: restore the databases (scripts/restore-databases.sh) and the lake, then: $0 off"
+    else
+      echo "restore mode NOT fully on — resolve os problemas acima antes de restaurar" >&2
+      exit 1
+    fi
     ;;
   off)
     kubectl -n argocd patch application root --type merge \
