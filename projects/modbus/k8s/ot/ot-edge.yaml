@@ -57,7 +57,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: simulator
-          image: ghcr.io/elwarrior100/modbus-ot-edge:f9aeb67571374f598a5492d5de3a2d6c30e27a01@sha256:90281d1847ec0682198a4f740290eba2f4714780cc54f7073d99e1df4383ddd9   # pinned by digest
+          image: ghcr.io/elwarrior100/modbus-ot-edge:cff96050ac613652c89f8ffb83d28712e1604267@sha256:9dc7c511aaed034b0ccedf91cb6de1e62122a3abfff54d17ff2cf56c1504e7df   # pinned by digest
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
