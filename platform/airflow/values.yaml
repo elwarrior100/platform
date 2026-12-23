@@ -45,7 +45,7 @@ config:
     # despesas (private repository): cloned over SSH with a read-only deploy key. The connection despesas_git comes from the
     # environment variable AIRFLOW_CONN_DESPESAS_GIT of the dag processor (Secret despesas-git, from the vault: platform/k8s/secrets/
     # despesas-tasks.yaml). tracking_ref is a despesas commit and DESPESAS_IMAGE below the image built from the SAME commit.
-    dag_bundle_config_list: '[{"name": "modbus", "classpath": "airflow.providers.git.bundles.git.GitDagBundle", "kwargs": {"repo_url": "https://github.com/elwarrior100/modbus_data_plataform.git", "tracking_ref": "a5bd311b9815fb860c88e6ccf00a7291746c9101", "subdir": "pipelines/dags", "refresh_interval": 600}}, {"name": "despesas", "classpath": "airflow.providers.git.bundles.git.GitDagBundle", "kwargs": {"git_conn_id": "despesas_git", "repo_url": "git@github.com:elwarrior100/despesas-plataforma.git", "tracking_ref": "195454c6cee105daa1d76e184d6fd3036f034453", "subdir": "dags", "refresh_interval": 600}}]'
+    dag_bundle_config_list: '[{"name": "modbus", "classpath": "airflow.providers.git.bundles.git.GitDagBundle", "kwargs": {"repo_url": "https://github.com/elwarrior100/modbus_data_plataform.git", "tracking_ref": "f9aeb67571374f598a5492d5de3a2d6c30e27a01", "subdir": "pipelines/dags", "refresh_interval": 600}}, {"name": "despesas", "classpath": "airflow.providers.git.bundles.git.GitDagBundle", "kwargs": {"git_conn_id": "despesas_git", "repo_url": "git@github.com:elwarrior100/despesas-plataforma.git", "tracking_ref": "195454c6cee105daa1d76e184d6fd3036f034453", "subdir": "dags", "refresh_interval": 600}}]'
 
 # Metadata database: the "airflow" database in the platform PostgreSQL (role prepared by scripts/install-airflow.sh;
 # the connection Secret comes from the vault through the External Secrets Operator)
@@ -114,7 +114,7 @@ workers:
 env:
   - {name: LAKEFS_ENDPOINT, value: "http://lakefs.data.svc.cluster.local:8000"}
   # Image the modbus tasks run in (published by that repository's CI, tag = commit SHA, pinned by digest). Bump both to deploy new code.
-  - {name: MODBUS_PIPELINES_IMAGE, value: "ghcr.io/elwarrior100/modbus-pipelines:a5bd311b9815fb860c88e6ccf00a7291746c9101@sha256:17c23bbe28e19544373474c402b3f43d571c15ba5394b308e3186b9c96bfb268"}
+  - {name: MODBUS_PIPELINES_IMAGE, value: "ghcr.io/elwarrior100/modbus-pipelines:f9aeb67571374f598a5492d5de3a2d6c30e27a01@sha256:56565b10ce8c388a3a1ff6a30d9fc59543c7d91bc0f1810dc2e9d06578e69cb6"}
   # Image the despesas tasks run in (that repository's CI, tag = commit SHA). Imported by hand while it is not published.
   - {name: DESPESAS_IMAGE, value: "ghcr.io/elwarrior100/despesas-plataforma:195454c"}
 
