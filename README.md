@@ -156,7 +156,7 @@ then open the network it needs, add its secrets to the vault, its lakeFS reposit
 | Lake objects, in bundles (ADR-016) | 03:00 daily, full weekly | bucket `platform-lake-backup`, kept 9 days | daily drill |
 | Lake restore drill (MD5 of every object) | 04:15 daily | scratch services in one pod | `scripts/lake-restore-test.sh` |
 | Boot volume backup | Sundays | OCI (max ~4, of 5 free) | — |
-| lakeFS garbage collection | Sundays 05:00 | mark-only until a reviewed sweep | `scripts/lakefs-gc-sweep.sh` |
+| lakeFS garbage collection | Sundays 05:00 | mark + sweep (reviewed since 2026-11-22) | `scripts/lakefs-gc-sweep.sh` |
 
 Uploads are single requests (no multipart: it needs a permission the VM deliberately lacks). Old objects are deleted
 by Object Storage lifecycle rules, never by the VM.
@@ -225,7 +225,7 @@ The runbook's "Safeguards" table lists every guard.
 - 2 OCPU / 12 GB: the whole free allowance; there is no room to grow the VM for free.
 - lakeFS Community has a single (admin) user: no per-application lakeFS keys (ADR-008).
 - No Alertmanager: Prometheus alerts reach the inbox through an OCI alarm on their count.
-- The lakeFS GC is mark-only until a reviewed sweep; lakeFS metadata (commits) is never collected.
+- The lakeFS GC marks and sweeps weekly (the first reviewed sweep went well on 2026-11-22); lakeFS metadata (commits) is never collected.
 
 ## Further reading and glossary
 - docs/runbook.md: operations by symptom.

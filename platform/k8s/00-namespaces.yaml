@@ -64,7 +64,7 @@ metadata:
   name: external-secrets
   labels:
     pod-security.kubernetes.io/enforce: baseline
-    platform/network-reviewed: "true"   # no policy ON PURPOSE: it must reach the OCI Vault and, on Oracle, the instance principal
+    platform/network-reviewed: "true"   # egress-allowlist in network-policies/eso-egress.yaml (added 2026-12-23): DNS, metadata, OCI APIs, K8s API
     pod-security.kubernetes.io/warn: restricted
 ---
 apiVersion: v1
