@@ -25,7 +25,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: collector
-          image: ghcr.io/elwarrior100/modbus-ingest:fc34f4aa6fe85c4b6253dc1d9e937eaa33527539@sha256:1ecc47a410079bf5a05eca7e85cdc5df84922b0b8a942080f4c7cb5e630d7fff
+          image: ghcr.io/elwarrior100/modbus-ingest:a5bd311b9815fb860c88e6ccf00a7291746c9101@sha256:28e63146b0b801305e0875effc6cb8801bb41ec812ac170374aae676b21f2122
           imagePullPolicy: IfNotPresent
           args: ["collect"]
           securityContext:
@@ -67,7 +67,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: writer
-          image: ghcr.io/elwarrior100/modbus-ingest:fc34f4aa6fe85c4b6253dc1d9e937eaa33527539@sha256:1ecc47a410079bf5a05eca7e85cdc5df84922b0b8a942080f4c7cb5e630d7fff
+          image: ghcr.io/elwarrior100/modbus-ingest:a5bd311b9815fb860c88e6ccf00a7291746c9101@sha256:28e63146b0b801305e0875effc6cb8801bb41ec812ac170374aae676b21f2122
           imagePullPolicy: IfNotPresent
           args: ["write"]
           securityContext:
