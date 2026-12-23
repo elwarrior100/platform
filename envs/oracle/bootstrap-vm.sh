@@ -55,7 +55,7 @@ printf 'kubelet-arg:\n  - "eviction-hard=memory.available<300Mi,imagefs.availabl
 if ! command -v k3s >/dev/null || ! k3s --version | grep -q "$K3S_VERSION"; then
   TS_IP="$(tailscale ip -4)"
   curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="$K3S_VERSION" sh -s - server \
-    --write-kubeconfig-mode 644 --tls-san "$HOST" --tls-san "$TS_IP" >/dev/null
+    --write-kubeconfig-mode 600 --tls-san "$HOST" --tls-san "$TS_IP" >/dev/null
 fi
 # Memory (2026-11-16): k3s is one Go process (API server, kubelet, controllers, kine). Without a target, Go lets its heap
 # grow to twice the live set before collecting (measured: 547 MB live, GC goal 1.12 GB, RSS 1.4 GB). GOMEMLIMIT is a
@@ -74,7 +74,8 @@ echo "k3s: $(k3s --version | head -1) | swap: $(swapon --show --noheadings | awk
 REMOTE
 
 mkdir -p "$HOME/.kube"
-ssh -o BatchMode=yes "ubuntu@$HOST" 'cat /etc/rancher/k3s/k3s.yaml' | sed "s#https://127.0.0.1:6443#https://$HOST:6443#" > "$HOME/.kube/oracle.yaml"
+# O kubeconfig na VM está com modo 600 (S6, 2026-12-23): só root lê. Usamos sudo para o copiar.
+ssh -o BatchMode=yes "ubuntu@$HOST" 'sudo cat /etc/rancher/k3s/k3s.yaml' | sed "s#https://127.0.0.1:6443#https://$HOST:6443#" > "$HOME/.kube/oracle.yaml"
 chmod 600 "$HOME/.kube/oracle.yaml"
 KUBECONFIG="$HOME/.kube/oracle.yaml" kubectl get nodes -o wide
 

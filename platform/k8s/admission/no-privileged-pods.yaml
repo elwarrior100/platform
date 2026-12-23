@@ -3,6 +3,9 @@
 # outside kube-system; node-exporter in monitoring may mount host paths (read-only /proc, /sys, /) and nothing else.
 # 2026-11-17 audit: ephemeral containers (`kubectl debug`) are checked too, added Linux capabilities are refused, and
 # the monitoring exception is only for the node-exporter pods.
+# S5 (2026-12-23): the hostPath exception now requires BOTH the label AND the ServiceAccount
+# (monitoring-prometheus-node-exporter) — before, anyone who could create pods in monitoring could copy the label
+# and mount any host path read-write.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -32,9 +35,11 @@ spec:
     - expression: >-
         (namespaceObject.metadata.name == 'monitoring' && has(object.metadata.labels) &&
          object.metadata.labels.exists(k, k == 'app.kubernetes.io/name') &&
-         object.metadata.labels['app.kubernetes.io/name'] == 'prometheus-node-exporter') ||
+         object.metadata.labels['app.kubernetes.io/name'] == 'prometheus-node-exporter' &&
+         has(object.spec.serviceAccountName) &&
+         object.spec.serviceAccountName == 'monitoring-prometheus-node-exporter') ||
         !has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.hostPath))
-      message: "hostPath volumes are not allowed outside kube-system (and monitoring, for node-exporter)"
+      message: "hostPath volumes are not allowed outside kube-system (and monitoring, for node-exporter with its own ServiceAccount)"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

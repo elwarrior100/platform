@@ -1,0 +1,42 @@
+# Ingress policies for the application namespaces (S4, 2026-12-23).
+# Before this file, dashboard and ot had only Egress policies — any pod in the cluster could reach
+# the industrial-ui (no login, Tailscale is the only barrier) and the OT simulator/gateway directly,
+# bypassing the Ingress/Tailscale. Now only Traefik (the ingress controller) and the explicit clients
+# can connect.
+---
+# dashboard (industrial-ui): only Traefik may connect. The UI has no login of its own — Tailscale
+# (via the Ingress) is the only authentication barrier (ADR-014, ADR-029 §2).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dashboard-ingress
+  namespace: dashboard
+spec:
+  podSelector: {matchLabels: {app: ui}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: traefik}}
+      ports: [{port: 8080, protocol: TCP}]
+---
+# ot (simulator + gateway): only the collector (ingest) may reach OPC UA (4840), and only Traefik
+# may reach the control HTTP API (8080) and Modbus TCP (502 -> 5020). The simulator's control API
+# has no authentication (it injects faults) — it must not be reachable from other pods.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ot-edge-ingress
+  namespace: ot
+spec:
+  podSelector: {matchLabels: {app: ot-edge}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingest}}
+          podSelector: {matchLabels: {app: collector}}
+      ports: [{port: 4840, protocol: TCP}]       # OPC UA subscriptions
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: traefik}}
+      ports: [{port: 8080, protocol: TCP}]        # control API (via Ingress/Tailscale only)

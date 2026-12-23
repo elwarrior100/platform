@@ -3,7 +3,7 @@
 # least permissions it needs (the same set Oracle's own "Zero Quota Policy Creator" function uses, minus compartments):
 #   - read the budgets (the spend)
 #   - create a quota and look quotas up; NOT update or delete them: a compromised VM cannot lift a quota a person set
-#   - power actions on instances in the root compartment, where this VM is the only instance
+#   - power actions ONLY on this VM (S7, 2026-12-23: was "in tenancy", now restricted by target.instance.id)
 resource "oci_identity_policy" "cost_guard" {
   compartment_id = var.compartment_id
   name           = "platform-cost-guard"
@@ -11,7 +11,7 @@ resource "oci_identity_policy" "cost_guard" {
   statements = [
     "Allow dynamic-group ${oci_identity_dynamic_group.platform_instances.name} to read usage-budgets in tenancy",
     "Allow dynamic-group ${oci_identity_dynamic_group.platform_instances.name} to manage quota in tenancy where any {request.permission = 'QUOTA_CREATE', request.permission = 'QUOTA_INSPECT', request.permission = 'QUOTA_READ'}",
-    "Allow dynamic-group ${oci_identity_dynamic_group.platform_instances.name} to use instances in tenancy where request.permission = 'INSTANCE_POWER_ACTIONS'",
+    "Allow dynamic-group ${oci_identity_dynamic_group.platform_instances.name} to use instances in tenancy where all {request.permission = 'INSTANCE_POWER_ACTIONS', target.instance.id = '${oci_core_instance.platform.id}'}",
   ]
 }
 
