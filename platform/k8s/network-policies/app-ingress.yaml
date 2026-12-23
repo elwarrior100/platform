@@ -3,6 +3,29 @@
 # the industrial-ui (no login, Tailscale is the only barrier) and the OT simulator/gateway directly,
 # bypassing the Ingress/Tailscale. Now only Traefik (the ingress controller) and the explicit clients
 # can connect.
+#
+# S4 follow-up (2026-12-23): default-deny ingress para TODO o namespace — pods futuros que não
+# corresponden às exceções explícitas ficam bloqueados por omissão.
+---
+# dashboard: default-deny ingress para todos os pods (a exceção do Traefik está abaixo)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: dashboard
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+# ot: default-deny ingress para todos os pods (as exceções estão abaixo)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: ot
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
 ---
 # dashboard (industrial-ui): only Traefik may connect. The UI has no login of its own — Tailscale
 # (via the Ingress) is the only authentication barrier (ADR-014, ADR-029 §2).
