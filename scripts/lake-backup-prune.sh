@@ -59,7 +59,14 @@ referenced = set().union(*refs.values()) if refs else set()
 now = datetime.datetime.now(datetime.timezone.utc)
 when = lambda t: datetime.datetime.fromisoformat(t.replace("Z", "+00:00"))
 # only a full that some catalog refers to counts as a cycle (a full whose catalog upload failed does not)
-fulls = sorted((n, when(t)) for n, t, s in objs if n.startswith("bundles/") and "-full" in n and n in referenced)
+# R8 (2026-12-23): group multi-part fulls by their timestamp stamp — fulls[-2] on individual objects could
+# pick the second PART of the newest full (same stamp) instead of the previous CYCLE, pruning the newest full.
+fulls_by_stamp = {}
+for n, t, s in objs:
+    if n.startswith("bundles/") and "-full" in n and n in referenced:
+        st = n.split("/")[-1][:15]          # 20261201T030000 — same for all parts of one full
+        fulls_by_stamp.setdefault(st, (n, when(t)))
+fulls = sorted(fulls_by_stamp.values(), key=lambda x: x[1])   # one entry per full CYCLE, oldest first
 stamp = lambda n: n.split("/")[-1][:15]                    # 20261201T030000
 cand, reasons = [], {}
 if retired:                                                # the whole copy of a bucket that is no longer copied

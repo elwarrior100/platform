@@ -21,7 +21,13 @@ export KUBECONFIG="${KUBECONFIG:-$HOME/.lima/industrial/copied-from-guest/kubeco
 . "$(dirname "$0")/lib.sh"; show_target
 
 # namespace/deployment: what writes to Postgres or the lake (only those that exist in this cluster are touched)
-WRITERS="ingest/writer ingest/collector airflow/airflow-scheduler airflow/airflow-dag-processor data/lakefs superset/superset openmetadata/openmetadata"
+# R1 (2026-12-23): added despesas-api (writes to its own DB) and the Airflow api-server (can trigger DAGs from the UI).
+# dashboard/ui is read-only (ui_reader) and ot-edge does not write to Postgres/lake directly — deliberately not listed.
+WRITERS="ingest/writer ingest/collector airflow/airflow-scheduler airflow/airflow-dag-processor airflow/airflow-api-server data/lakefs superset/superset openmetadata/openmetadata despesas/despesas-api"
+
+# CronJobs that write to Postgres/the lake and must be suspended during a restore (R1, 2026-12-23).
+# Read-only jobs (freshness checks, node-health, cost-guard) are deliberately not suspended.
+CRONWRITERS="ingest/spool-retention data/lakefs-gc openmetadata/openmetadata-window"
 
 apps() { kubectl -n argocd get applications -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}'; }
 
@@ -47,7 +53,16 @@ check() {
       *) echo "NOT SAFE: $w is not at 0 (${out#* })" >&2; bad=1 ;;
     esac
   done
-  # 3. Airflow task pods (KubernetesExecutor) keep running after the scheduler stops: wait for them to finish
+  # 3. CronJobs that write must be suspended (R1, 2026-12-23)
+  for c in $CRONWRITERS; do
+    ns=${c%/*}; cj=${c#*/}
+    if ! out=$(kubectl -n "$ns" get cronjob "$cj" --ignore-not-found -o jsonpath='{.spec.suspend}'); then
+      echo "NOT SAFE: cannot read cronjob $c" >&2; bad=1; continue
+    fi
+    [ -n "$out" ] || continue                                      # NotFound
+    [ "$out" = "true" ] || { echo "NOT SAFE: cronjob $c is not suspended" >&2; bad=1; }
+  done
+  # 4. Airflow task pods (KubernetesExecutor) keep running after the scheduler stops: wait for them to finish
   if ! out=$(kubectl -n airflow get pods -l kubernetes_executor=True --ignore-not-found \
                -o jsonpath='{range .items[?(@.status.phase!="Succeeded")]}{.metadata.name}={.status.phase}{"\n"}{end}'); then
     echo "NOT SAFE: cannot read the Airflow task pods" >&2; bad=1
@@ -85,12 +100,28 @@ case "${1:-}" in
         [ -z "$r" ] || [ "$r" = 0 ] && break; sleep 2
       done
     done
+    # Suspend the CronJobs that write (R1, 2026-12-23)
+    for c in $CRONWRITERS; do
+      ns=${c%/*}; cj=${c#*/}
+      if kubectl -n "$ns" get cronjob "$cj" >/dev/null 2>&1; then
+        kubectl -n "$ns" patch cronjob "$cj" --type merge -p '{"spec":{"suspend":true}}' >/dev/null && echo "suspended cronjob: $c"
+      fi
+    done
     echo "restore mode ON: restore the databases (scripts/restore-databases.sh) and the lake, then: $0 off"
     ;;
   off)
     kubectl -n argocd patch application root --type merge \
       -p '{"spec":{"syncPolicy":{"automated":{"prune":true,"selfHeal":true}}}}' >/dev/null
     echo "root auto-sync back on: it re-applies the Applications from git, and they put their replicas back"
+    # Resume the CronJobs that were suspended (R1, 2026-12-23). The git manifests have suspend:false
+    # for these, so Argo CD selfHeal would also restore them — but do it explicitly so the resume
+    # does not depend on the next sync cycle.
+    for c in $CRONWRITERS; do
+      ns=${c%/*}; cj=${c#*/}
+      if kubectl -n "$ns" get cronjob "$cj" >/dev/null 2>&1; then
+        kubectl -n "$ns" patch cronjob "$cj" --type merge -p '{"spec":{"suspend":false}}' >/dev/null && echo "resumed cronjob: $c"
+      fi
+    done
     for _ in $(seq 1 60); do
       paused=$(kubectl -n argocd get applications -o jsonpath='{range .items[*]}{.metadata.name}={.spec.syncPolicy.automated}{"\n"}{end}' | grep -c '=$' || true)
       [ "$paused" = 0 ] && break; sleep 5
