@@ -1,0 +1,40 @@
+# external-secrets: the ESO reads the OCI Vault via the VM's instance principal (no stored key).
+# S1 audit (2026-12-23): this namespace had NO NetworkPolicy at all — the ESO had unrestricted
+# cluster network access. This policy restricts it to exactly what it needs:
+#   - DNS, the cloud metadata endpoint (instance principal auth), OCI APIs (vault reads),
+#     and the Kubernetes API (to create/update the Secret objects).
+# The ESO must reach the metadata endpoint and OCI APIs: that IS its function. The risk of a
+# compromised ESO reading all vault secrets is documented in modbus ADR-034 (accepted risk:
+# instance principals are per-VM, not per-pod, and the lakeFS/vault tools are the free tiers).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egress-allowlist
+  namespace: external-secrets
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:   # DNS (CoreDNS)
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+    - to:   # cloud metadata endpoint: instance principal auth for the OCI Vault
+        - ipBlock: {cidr: 169.254.169.254/32}
+      ports: [{port: 80, protocol: TCP}]
+    # OCI APIs (Vault secret reads): Oracle Services Network ranges of eu-madrid-1, port 443.
+    - to:   # oci-osn-cidrs:begin
+        - ipBlock: {cidr: 79.72.20.0/23}
+        - ipBlock: {cidr: 130.110.239.0/24}
+        - ipBlock: {cidr: 134.70.176.0/22}
+        - ipBlock: {cidr: 140.91.78.0/23}
+        - ipBlock: {cidr: 140.204.112.128/25}
+        - ipBlock: {cidr: 155.248.136.0/22}
+        - ipBlock: {cidr: 155.248.140.0/25}
+      # oci-osn-cidrs:end
+      ports: [{port: 443, protocol: TCP}]
+    - to:   # Kubernetes API: the ESO creates/updates Secret objects in every namespace
+        - ipBlock: {cidr: 10.43.0.1/32}
+        - ipBlock: {cidr: 192.168.5.15/32}
+        - ipBlock: {cidr: 10.0.0.43/32}
+      ports: [{port: 443, protocol: TCP}, {port: 6443, protocol: TCP}]
