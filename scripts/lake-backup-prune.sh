@@ -9,6 +9,8 @@
 #     old, i.e. the daily drill has restored from bundles for a week
 # Every deletion is one Object Storage request (50,000 a month are free): it prints how many it would use, refuses more
 # than --max at once, and is best run early in a month. Dry run by default; --apply asks you to type the count.
+# With --apply, any delete error aborts immediately; a final listing (about one extra request per 1,000 objects) must
+# prove that no candidate remains, otherwise the script exits non-zero.
 # One copy per lake bucket (modbus ADR-021): the bucket "lake" at the top (bundles/<time>-..., catalog/<time>...), any
 # other in bundles/<bucket>/ and catalog/<bucket>/. --copy says which one this run looks at (default: lake).
 # --retired: that bucket is no longer copied (after a repository rotation, once the NEW copy has a full bundle in a
@@ -103,6 +105,26 @@ printf 'Delete %s objects from %s? Type the number to confirm: ' "$N" "$BUCKET";
 [ "$answer" = "$N" ] || { echo "not confirmed; nothing deleted"; exit 1; }
 deleted=0
 while read -r name; do
-  oci os object delete -ns "$NS" -bn "$BUCKET" --object-name "$name" --force >/dev/null && deleted=$((deleted + 1))
+  if ! oci os object delete -ns "$NS" -bn "$BUCKET" --object-name "$name" --force >/dev/null; then
+    echo "ERROR: delete failed for $name; prune aborted after $deleted of $N objects" >&2
+    exit 1
+  fi
+  deleted=$((deleted + 1))
 done < "$TMP/candidates.txt"
-echo "deleted $deleted of $N objects"
+[ "$deleted" -eq "$N" ] || { echo "ERROR: deleted $deleted of $N objects" >&2; exit 1; }
+
+# A successful delete response is not enough: list again and prove that none of the candidates is still present.
+oci os object list -ns "$NS" -bn "$BUCKET" --all --fields name --query 'data[].name' --output json > "$TMP/remaining.json"
+python3 - "$TMP/candidates.txt" "$TMP/remaining.json" <<'PY'
+import json, sys
+candidates = {line.strip() for line in open(sys.argv[1]) if line.strip()}
+remaining = set(json.load(open(sys.argv[2])))
+left = sorted(candidates & remaining)
+if left:
+    print(f"ERROR: {len(left)} deleted candidates are still present", file=sys.stderr)
+    for name in left[:10]:
+        print(f"  {name}", file=sys.stderr)
+    sys.exit(1)
+print(f"verified: none of the {len(candidates)} candidates remains")
+PY
+echo "deleted $deleted of $N objects; final listing verified"

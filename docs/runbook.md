@@ -216,7 +216,8 @@ a catalog each time. The VM can never delete there (that makes the copy tamper-p
 `bundles/` and `catalog/` older than 9 days (lifecycle rule in terraform/oracle/backups.tf), so a restore (newest full
 + the incrementals after it) always finds what it needs, and the copy stays at about 2.5x the lake.
 `./scripts/lake-backup-prune.sh` remains for an exceptional manual prune only (dry run by default; every deletion is
-one request, `--max` caps a run). The `objectstorage_requests_high` alarm warns when a day goes over 1,500 requests;
+one request, `--max` caps a run, any delete error aborts and a final listing verifies that no candidate remains).
+The `objectstorage_requests_high` alarm warns when a day goes over 1,500 requests;
 `storage_high` when the copy passes 12 GB, `storage_total_high` when all Object Storage passes 15 GB.
 
 ## HTTPS names (Tailscale Services on the VM)

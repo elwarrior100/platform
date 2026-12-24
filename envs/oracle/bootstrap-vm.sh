@@ -69,14 +69,36 @@ echo 'GOMEMLIMIT=900MiB' | sudo tee -a /etc/systemd/system/k3s.service.env >/dev
 sudo systemctl disable --now fwupd.service fwupd-refresh.timer ModemManager.service udisks2.service multipathd.service multipathd.socket 2>/dev/null || true
 sudo systemctl mask fwupd.service fwupd-refresh.timer fwupd-refresh.service ModemManager.service udisks2.service multipathd.service multipathd.socket >/dev/null 2>&1 || true
 sudo systemctl restart k3s        # picks up config.yaml and the env file; pods keep running (KillMode=process)
+# S6: não assumir que uma instalação antiga ficou com o modo certo. Aplicar depois do restart (que pode reescrever o
+# ficheiro) e falhar se o resultado não for exatamente root:root 600, também numa reexecução com a mesma versão k3s.
+sudo chown root:root /etc/rancher/k3s/k3s.yaml
+sudo chmod 600 /etc/rancher/k3s/k3s.yaml
+[ "$(sudo stat -c '%a:%U:%G' /etc/rancher/k3s/k3s.yaml)" = "600:root:root" ] || {
+  echo 'kubeconfig da VM sem root:root 600 depois do restart' >&2; exit 1;
+}
 for _ in $(seq 1 30); do sudo k3s kubectl get nodes 2>/dev/null | grep -q ' Ready' && break; sleep 5; done
 echo "k3s: $(k3s --version | head -1) | swap: $(swapon --show --noheadings | awk '{print $3}') | kernel: $(uname -r)"
 REMOTE
 
 mkdir -p "$HOME/.kube"
-# O kubeconfig na VM está com modo 600 (S6, 2026-12-23): só root lê. Usamos sudo para o copiar.
-ssh -o BatchMode=yes "ubuntu@$HOST" 'sudo cat /etc/rancher/k3s/k3s.yaml' | sed "s#https://127.0.0.1:6443#https://$HOST:6443#" > "$HOME/.kube/oracle.yaml"
-chmod 600 "$HOME/.kube/oracle.yaml"
+# S6: o temporário nasce com umask 077 e só substitui o destino depois de SSH/sed/chmod terminarem bem. Assim não há
+# uma janela com permissões do umask nem um kubeconfig parcial no destino se a cópia falhar; mv é atómico na mesma pasta.
+(
+  umask 077
+  tmp="$(mktemp "$HOME/.kube/oracle.yaml.XXXXXX")"
+  trap 'rm -f "$tmp"' EXIT
+  if ! ssh -o BatchMode=yes "ubuntu@$HOST" 'sudo cat /etc/rancher/k3s/k3s.yaml' \
+    | sed "s#https://127.0.0.1:6443#https://$HOST:6443#" > "$tmp"; then
+    echo 'falha ao copiar o kubeconfig da VM; destino anterior preservado' >&2
+    exit 1
+  fi
+  chmod 600 "$tmp"
+  mv "$tmp" "$HOME/.kube/oracle.yaml"
+  trap - EXIT
+)
+[ "$(stat -f '%Lp' "$HOME/.kube/oracle.yaml")" = "600" ] || {
+  echo 'kubeconfig local sem modo 600' >&2; exit 1;
+}
 KUBECONFIG="$HOME/.kube/oracle.yaml" kubectl get nodes -o wide
 
 # HTTPS names (Tailscale Services): needs the VM tagged tag:platform in the console first (docs/runbook.md).
