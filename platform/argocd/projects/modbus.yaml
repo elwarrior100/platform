@@ -7,7 +7,7 @@ metadata:
   name: modbus
   namespace: argocd
 spec:
-  description: Modbus RS-232 -> OPC UA -> lakeFS pipeline (github.com/elwarrior100/modbus_data_plataform)
+  description: Modbus RS-232 -> OPC UA -> lakeFS pipeline (github.com/elwarrior100/modbus_data_platform)
   sourceRepos:
     - https://github.com/elwarrior100/platform.git
   destinations:

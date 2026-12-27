@@ -1,5 +1,5 @@
 # OpenMetadata dependencies: OpenSearch only. The chart's MySQL and Airflow are disabled
-# (we use the existing PostgreSQL and the native Kubernetes orchestrator). See modbus_data_plataform docs/adr/009.
+# (we use the existing PostgreSQL and the native Kubernetes orchestrator). See modbus_data_platform docs/adr/009.
 # Images pinned by digest (2026-11-15: the exact builds both clusters ran), not only by chart version: a tag can be
 # moved, a digest cannot. On a chart upgrade, update the digests too (helm template ... | grep image: shows them).
 mysql:

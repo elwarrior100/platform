@@ -1,4 +1,4 @@
-# Values for the apache-airflow/airflow 1.22.0 chart, running Airflow 3.3.2 (newer than the chart's default 3.2.2). See modbus_data_plataform docs/adr/007.
+# Values for the apache-airflow/airflow 1.22.0 chart, running Airflow 3.3.2 (newer than the chart's default 3.2.2). See modbus_data_platform docs/adr/007.
 # Installed and kept in sync by Argo CD (platform/argocd/apps/airflow.yaml).
 executor: KubernetesExecutor
 
@@ -45,7 +45,7 @@ config:
     # despesas (private repository): cloned over SSH with a read-only deploy key. The connection despesas_git comes from the
     # environment variable AIRFLOW_CONN_DESPESAS_GIT of the dag processor (Secret despesas-git, from the vault: platform/k8s/secrets/
     # despesas-tasks.yaml). tracking_ref is a despesas commit and DESPESAS_IMAGE below the image built from the SAME commit.
-    dag_bundle_config_list: '[{"name": "modbus", "classpath": "airflow.providers.git.bundles.git.GitDagBundle", "kwargs": {"repo_url": "https://github.com/elwarrior100/modbus_data_plataform.git", "tracking_ref": "e4a3cbe255bf0abbc235a6c98edbe990902aaf44", "subdir": "pipelines/dags", "refresh_interval": 600}}, {"name": "despesas", "classpath": "airflow.providers.git.bundles.git.GitDagBundle", "kwargs": {"git_conn_id": "despesas_git", "repo_url": "git@github.com:elwarrior100/despesas-plataforma.git", "tracking_ref": "195454c6cee105daa1d76e184d6fd3036f034453", "subdir": "dags", "refresh_interval": 600}}]'
+    dag_bundle_config_list: '[{"name": "modbus", "classpath": "airflow.providers.git.bundles.git.GitDagBundle", "kwargs": {"repo_url": "https://github.com/elwarrior100/modbus_data_platform.git", "tracking_ref": "e4a3cbe255bf0abbc235a6c98edbe990902aaf44", "subdir": "pipelines/dags", "refresh_interval": 600}}, {"name": "despesas", "classpath": "airflow.providers.git.bundles.git.GitDagBundle", "kwargs": {"git_conn_id": "despesas_git", "repo_url": "git@github.com:elwarrior100/despesas-plataforma.git", "tracking_ref": "195454c6cee105daa1d76e184d6fd3036f034453", "subdir": "dags", "refresh_interval": 600}}]'
 
 # Metadata database: the "airflow" database in the platform PostgreSQL (role prepared by scripts/install-airflow.sh;
 # the connection Secret comes from the vault through the External Secrets Operator)

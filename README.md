@@ -8,7 +8,7 @@ A **zero-cost data platform** for one person, run with GitOps. Argo CD delivers 
 Projects keep their code, DAGs and images in their own repositories. This repository only says **what runs, with
 which image, in which environment, and how it is protected, backed up and kept free**.
 
-First project: [modbus_data_plataform](https://github.com/elwarrior100/modbus_data_plataform), an industrial
+First project: [modbus_data_platform](https://github.com/elwarrior100/modbus_data_platform), an industrial
 pipeline Modbus RS-232 → OPC UA → lakeFS (bronze/silver), with quality gates enforced by lakeFS hooks. Its
 `docs/adr/` holds the architecture decisions (ADRs) of this platform too.
 
@@ -229,7 +229,7 @@ The runbook's "Safeguards" table lists every guard.
 
 ## Further reading and glossary
 - docs/runbook.md: operations by symptom.
-- ADRs and the plan: [modbus_data_plataform/docs](https://github.com/elwarrior100/modbus_data_plataform/tree/main/docs).
+- ADRs and the plan: [modbus_data_platform/docs](https://github.com/elwarrior100/modbus_data_platform/tree/main/docs).
 
 | Term | Meaning |
 |---|---|

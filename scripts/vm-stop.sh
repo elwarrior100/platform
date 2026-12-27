@@ -3,7 +3,7 @@
 #
 # Why `limactl stop` is not enough: k3s runs with KillMode=process, so when the VM stops the containers
 # get no graceful shutdown and PostgreSQL/SeaweedFS can lose their last seconds of writes
-# (it happened twice: see modbus_data_plataform docs/adr/008). `drain` asks every pod to terminate
+# (it happened twice: see modbus_data_platform docs/adr/008). `drain` asks every pod to terminate
 # (SIGTERM, with time to flush) and only then is the VM stopped.
 set -euo pipefail
 export KUBECONFIG="${KUBECONFIG:-$HOME/.lima/industrial/copied-from-guest/kubeconfig.yaml}"
