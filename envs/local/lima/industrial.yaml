@@ -1,4 +1,4 @@
-# Platform VM: Ubuntu + k3s (see modbus_data_plataform docs/adr/001)
+# Platform VM: Ubuntu + k3s (see modbus_data_platform docs/adr/001)
 # Create: limactl start --name industrial envs/local/lima/industrial.yaml
 base: template:k3s
 vmType: vz

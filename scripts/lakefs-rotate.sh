@@ -31,7 +31,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export KUBECONFIG="${KUBECONFIG:-$HOME/.lima/industrial/copied-from-guest/kubeconfig.yaml}"
-MODBUS_DIR="${MODBUS_DIR:-$ROOT/../modbus_data_plataform}"
+MODBUS_DIR="${MODBUS_DIR:-$ROOT/../modbus_data_platform}"
 # shellcheck source=scripts/lib.sh
 . "$ROOT/scripts/lib.sh"; show_target
 

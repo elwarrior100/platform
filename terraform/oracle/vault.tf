@@ -1,4 +1,4 @@
-# Secrets vault (OCI Vault) read by the External Secrets Operator. See modbus_data_plataform docs/adr/011.
+# Secrets vault (OCI Vault) read by the External Secrets Operator. See modbus_data_platform docs/adr/011.
 #
 # What lives here: the compartment, the vault, the master key and WHO may read secrets.
 # What does NOT live here: secret values. Creating them with Terraform would store them in plain text in

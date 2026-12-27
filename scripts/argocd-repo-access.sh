@@ -5,7 +5,7 @@
 set -euo pipefail
 KEY="${1:?private key path (e.g. ~/.ssh/argocd_deploy)}"
 export KUBECONFIG="${KUBECONFIG:-$HOME/.lima/industrial/copied-from-guest/kubeconfig.yaml}"
-REPO="git@github.com:elwarrior100/modbus_data_plataform.git"
+REPO="git@github.com:elwarrior100/modbus_data_platform.git"
 
 [ -r "$KEY" ] || { echo "key not found: $KEY" >&2; exit 1; }
 kubectl -n argocd delete secret repo-modbus --ignore-not-found >/dev/null

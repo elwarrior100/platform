@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Prepares the OpenMetadata database role and the OpenSearch sysctl (idempotent). OpenMetadata itself is deployed
 # by Argo CD; secrets come from the vault.
-# No password goes through arguments or appears on screen. See modbus_data_plataform docs/adr/009.
+# No password goes through arguments or appears on screen. See modbus_data_platform docs/adr/009.
 set -euo pipefail
 export KUBECONFIG="${KUBECONFIG:-$HOME/.lima/industrial/copied-from-guest/kubeconfig.yaml}"
 # shellcheck source=scripts/lib.sh
