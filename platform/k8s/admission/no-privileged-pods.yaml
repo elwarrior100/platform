@@ -1,11 +1,11 @@
 # A privileged pod, or one sharing the host's PID/IPC namespaces or mounting host paths, can step out of its
 # container onto the node, and from there reach the cloud metadata endpoint (and so the whole vault). No such pods
-# outside kube-system; node-exporter in monitoring may mount host paths (read-only /proc, /sys, /) and nothing else.
-# 2026-11-17 audit: ephemeral containers (`kubectl debug`) are checked too, added Linux capabilities are refused, and
-# the monitoring exception is only for the node-exporter pods.
-# S5 (2026-12-23): the hostPath exception now requires BOTH the label AND the ServiceAccount
-# (monitoring-prometheus-node-exporter) — before, anyone who could create pods in monitoring could copy the label
-# and mount any host path read-write.
+# outside kube-system. The node-exporter needs hostPath /proc, /sys and / and is deployed in kube-system by
+# platform/monitoring/values.yaml. Direct pod creation there is restricted, but platform-repo/Argo writers are
+# already fully trusted (including cluster-scoped RBAC); the namespace is not a boundary against them.
+# 2026-11-17 audit: ephemeral containers (`kubectl debug`) are checked too and added Linux capabilities are refused.
+# S5 (2026-12-24): there is NO exception based on pod labels or serviceAccountName in a shared namespace. Both are
+# chosen by the pod creator and therefore are not a security boundary; monitoring has no hostPath exception at all.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -32,14 +32,8 @@ spec:
       message: "adding Linux capabilities is not allowed outside kube-system"
     - expression: "(!has(object.spec.hostPID) || object.spec.hostPID == false) && (!has(object.spec.hostIPC) || object.spec.hostIPC == false)"
       message: "hostPID / hostIPC are not allowed outside kube-system"
-    - expression: >-
-        (namespaceObject.metadata.name == 'monitoring' && has(object.metadata.labels) &&
-         object.metadata.labels.exists(k, k == 'app.kubernetes.io/name') &&
-         object.metadata.labels['app.kubernetes.io/name'] == 'prometheus-node-exporter' &&
-         has(object.spec.serviceAccountName) &&
-         object.spec.serviceAccountName == 'monitoring-prometheus-node-exporter') ||
-        !has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.hostPath))
-      message: "hostPath volumes are not allowed outside kube-system (and monitoring, for node-exporter with its own ServiceAccount)"
+    - expression: "!has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.hostPath))"
+      message: "hostPath volumes are not allowed outside kube-system; there are no shared-namespace exceptions"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

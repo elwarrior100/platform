@@ -1,6 +1,6 @@
 # Every namespace of the platform, with Pod Security Standards: "baseline" is enforced (no privileged pods, host
-# namespaces, host ports, added capabilities...) and "restricted" is shown as warnings. monitoring is the only exception
-# (node-exporter reads the host's /proc and /sys through hostPath): privileged enforced, baseline warnings.
+# namespaces, host ports, added capabilities...) and "restricted" is shown as warnings. Since S5 (2026-12-24),
+# node-exporter lives in kube-system and monitoring is baseline too; there is no shared-namespace exception.
 # platform/network-reviewed: someone decided this namespace's network policies (which, in the comment). The admission
 # rule network-reviewed-namespaces refuses pods in any namespace without it (platform/k8s/admission).
 ---
@@ -81,9 +81,9 @@ kind: Namespace
 metadata:
   name: monitoring
   labels:
-    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/enforce: baseline
     platform/network-reviewed: "true"   # deny-cloud-metadata
-    pod-security.kubernetes.io/warn: baseline
+    pod-security.kubernetes.io/warn: restricted
 ---
 apiVersion: v1
 kind: Namespace

@@ -23,7 +23,7 @@ secret_value monitoring grafana-serving GRAFANA_SERVING_PASSWORD | {
   printf '%s\n' "$pw"
   cat <<'SQL'
 SELECT format('CREATE ROLE grafana_serving LOGIN PASSWORD %L', :'pw') WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'grafana_serving') \gexec
-SELECT format('ALTER ROLE grafana_serving PASSWORD %L', :'pw') \gexec
+SELECT format('ALTER ROLE grafana_serving LOGIN PASSWORD %L', :'pw') \gexec
 ALTER ROLE grafana_serving SET statement_timeout = '10s';
 ALTER ROLE grafana_serving CONNECTION LIMIT 5;
 -- every database closed to PUBLIC (the owner keeps its rights); the readers get CONNECT by name
@@ -67,7 +67,7 @@ if kubectl -n superset get secret superset >/dev/null 2>&1; then
     printf '%s\n' "$pw"
     cat <<'SQL'
 SELECT format('CREATE ROLE superset_reader LOGIN PASSWORD %L', :'pw') WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'superset_reader') \gexec
-SELECT format('ALTER ROLE superset_reader PASSWORD %L', :'pw') \gexec
+SELECT format('ALTER ROLE superset_reader LOGIN PASSWORD %L', :'pw') \gexec
 ALTER ROLE superset_reader SET statement_timeout = '30s';
 ALTER ROLE superset_reader CONNECTION LIMIT 3;
 REVOKE CONNECT, TEMPORARY ON DATABASE superset FROM PUBLIC;
@@ -91,7 +91,7 @@ if kubectl -n dashboard get secret ui-reader >/dev/null 2>&1; then
     printf '%s\n' "$pw"
     cat <<'SQL'
 SELECT format('CREATE ROLE ui_reader LOGIN PASSWORD %L', :'pw') WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'ui_reader') \gexec
-SELECT format('ALTER ROLE ui_reader PASSWORD %L', :'pw') \gexec
+SELECT format('ALTER ROLE ui_reader LOGIN PASSWORD %L', :'pw') \gexec
 ALTER ROLE ui_reader SET statement_timeout = '10s';
 ALTER ROLE ui_reader CONNECTION LIMIT 4;
 GRANT CONNECT ON DATABASE serving TO ui_reader;
@@ -117,7 +117,7 @@ if kubectl -n ops get secret ops-monitor >/dev/null 2>&1; then
     printf '%s\n' "$pw"
     cat <<'SQL'
 SELECT format('CREATE ROLE ops_monitor LOGIN PASSWORD %L', :'pw') WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'ops_monitor') \gexec
-SELECT format('ALTER ROLE ops_monitor PASSWORD %L', :'pw') \gexec
+SELECT format('ALTER ROLE ops_monitor LOGIN PASSWORD %L', :'pw') \gexec
 ALTER ROLE ops_monitor SET statement_timeout = '10s';
 ALTER ROLE ops_monitor CONNECTION LIMIT 2;
 GRANT CONNECT ON DATABASE serving TO ops_monitor;

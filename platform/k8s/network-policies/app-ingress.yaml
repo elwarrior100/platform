@@ -44,8 +44,9 @@ spec:
       ports: [{port: 8080, protocol: TCP}]
 ---
 # ot (simulator + gateway): only the collector (ingest) may reach OPC UA (4840), and only Traefik
-# may reach the control HTTP API (8080) and Modbus TCP (502 -> 5020). The simulator's control API
-# has no authentication (it injects faults) — it must not be reachable from other pods.
+# may reach the control HTTP API (8080). Modbus TCP (Service 502 -> target 5020) has no Traefik TCP route
+# and is NOT opened by this policy. The simulator's control API has no authentication (it injects faults) —
+# it must not be reachable from other pods.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

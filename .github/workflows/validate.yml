@@ -29,6 +29,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0                 # gitleaks scans the whole history
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
       - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
         with:
           terraform_version: 1.15.3
@@ -40,9 +41,13 @@ jobs:
           echo "e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080  gl.tgz" | sha256sum -c -
           curl -sSL -o tv.tgz https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-ARM64.tar.gz
           echo "ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3  tv.tgz" | sha256sum -c -
+          curl -sSL -o prom.tgz https://github.com/prometheus/prometheus/releases/download/v3.5.0/prometheus-3.5.0.linux-arm64.tar.gz
+          echo "173389cc42bf09c4e6e54cb53fa07a5a835d7c261e14775d2183181d6e385d1c  prom.tgz" | sha256sum -c -
           tar -xzf kc.tgz kubeconform && tar -xzf gl.tgz gitleaks && tar -xzf tv.tgz trivy
-          sudo mv kubeconform gitleaks trivy /usr/local/bin/
-          sudo apt-get install -y -qq shellcheck >/dev/null
+          tar -xzf prom.tgz prometheus-3.5.0.linux-arm64/promtool
+          sudo mv kubeconform gitleaks trivy prometheus-3.5.0.linux-arm64/promtool /usr/local/bin/
+          promtool --version | head -2
+          sudo apt-get install -y -qq shellcheck postgresql >/dev/null   # postgresql: real restore role/login test
       - name: bootstrap order (the root application's project must be created by install-argocd.sh)
         run: |
           for env in local oracle; do
@@ -96,5 +101,19 @@ jobs:
             trivy config --quiet --exit-code 1 --severity HIGH,CRITICAL "$d"
           done
           trivy config --quiet --exit-code 0 --severity HIGH --skip-dirs .github,docs,scripts . | grep -E '^│ .* [1-9][0-9]* +│$' || true
+      - name: restore/rotate/prune behavior (fake kubectl/OCI; no cluster or cloud account)
+        run: |
+          ./scripts/tests/restore-mode-test.sh
+          ./scripts/tests/restore-databases-test.sh
+          ./scripts/tests/restore-databases-pg-test.sh
+          ./scripts/tests/lakefs-rotate-test.sh
+          ./scripts/tests/promote-oracle-test.sh
+          ./scripts/tests/spool-retention-test.sh
+          python3 scripts/tests/lake-prune-test.py
+      - name: monitoring isolation/S5 (real chart render; no cluster)
+        run: |
+          python3 -m venv /tmp/s5-venv
+          /tmp/s5-venv/bin/pip install -q pyyaml==6.0.3
+          REQUIRE_PROMTOOL=1 /tmp/s5-venv/bin/python scripts/tests/monitoring_isolation.py
       - name: shell scripts (shellcheck, errors)
-        run: shellcheck -x -S error scripts/*.sh envs/oracle/*.sh
+        run: shellcheck -x -S error scripts/*.sh scripts/tests/*.sh envs/oracle/*.sh

@@ -7,6 +7,7 @@ the port-forwards and passes the keys in the environment (never as arguments, ne
     uv run -q --with boto3 python scripts/lakefs_rotate.py seed       <old> <new>      copy main of <old> into <new>
     uv run -q --with boto3 python scripts/lakefs_rotate.py bootstrap  <old> <new>      the start-up release + LATEST_STABLE
     uv run -q --with boto3 python scripts/lakefs_rotate.py read-only  <old> <new>      protect every branch of <old>
+    uv run -q --with boto3 python scripts/lakefs_rotate.py source-head <old> <new>     re-prove the frozen source head before a delete
     uv run -q --with boto3 python scripts/lakefs_rotate.py status     <repo>           rotation metadata, releases, head
     uv run -q --with boto3 python scripts/lakefs_rotate.py merge-refused <repo>        proof: main refuses a merge without proof
     uv run -q --with boto3 python scripts/lakefs_rotate.py writable   <old>            UNDO read-only (only the local drill)
@@ -98,6 +99,10 @@ def repo(name: str) -> dict | None:
     return api("GET", f"/repositories/{q(name)}", ok404=True)
 
 
+def head(name: str) -> dict:
+    return api("GET", f"/repositories/{q(name)}/refs/main/commits", amount=1)["results"][0]
+
+
 def objects(name: str, ref: str = "main") -> list[dict]:
     return [o for o in paged(f"/repositories/{q(name)}/refs/{q(ref)}/objects/ls", presign="false")
             if o.get("path_type") == "object"]
@@ -169,6 +174,40 @@ def measure(old: str) -> dict:
 
 
 # ---------------------------------------------------------------- seed: main of old -> main of new
+def archive_files(old: str, old_ref: str) -> dict[str, bytes]:
+    """ADR-021 step 7: the traceability files of a rotation, as {path: bytes}, recomputed from the old repository.
+    Shared by seed (which writes them under _archive/<old>/) and verify (which recomputes and compares them), so
+    the two can never drift apart."""
+    lines = [json.dumps({k: c.get(k) for k in ("id", "parents", "committer", "message", "creation_date", "metadata")},
+                        ensure_ascii=False) for c in paged(f"/repositories/{q(old)}/refs/{q(old_ref)}/commits")]
+    tags = {t["id"]: t["commit_id"] for t in paged(f"/repositories/{q(old)}/tags")}
+    return {f"_archive/{old}/commits.jsonl": ("\n".join(lines) + "\n").encode(),
+            f"_archive/{old}/tags.json": json.dumps(tags, indent=1, sort_keys=True).encode()}
+
+
+def seed_record(old: str, new: str) -> dict | None:
+    """The metadata of the seed commit that copied <old> main into <new> (rotation_from/rotation_from_commit),
+    or None when <new> has no such commit. The commit is immutable evidence, unlike repository metadata."""
+    for c in paged(f"/repositories/{q(new)}/refs/main/commits"):
+        info = c.get("metadata")
+        if isinstance(info, dict) and info.get("rotation_from") == old:
+            return info
+    return None
+
+
+def assert_source_head(old: str, new: str, recorded: str, when: str) -> None:
+    """Re-read the CURRENT head of <old> and require it to still be the commit <recorded> that the seed of
+    <new> captured. main only moves forward, so a different head means the old repository advanced since the
+    seed (the pause did not hold): refuse clearly instead of continuing the rotation on a stale copy. This
+    check must not rely on the pause; it runs on the first execution too, not only on retries."""
+    current = head(old)["id"]
+    if current != recorded:
+        sys.exit(f"REFUSED: main of {old} has advanced to {current[:16]} since {new} was seeded from "
+                 f"{recorded[:16]} ({when}); the pause did not hold. {new} holds a stale copy: refusing to "
+                 f"continue the rotation. Investigate what wrote to {old} while paused, then redo the seed "
+                 f"into a fresh repository.")
+
+
 def seed(old: str, new: str, workers: int = 8) -> None:
     ro, rn = repo(old), repo(new)
     if ro is None or rn is None:
@@ -178,18 +217,20 @@ def seed(old: str, new: str, workers: int = 8) -> None:
         sys.exit(f"REFUSED: {old} and {new} share the bucket {new_bucket} (ADR-021: one bucket per repository)")
     have = objects(new)
     if [o for o in have if not o["path"].startswith(SKIP)]:
-        done = [c for c in paged(f"/repositories/{q(new)}/refs/main/commits")
-                if (c.get("metadata") or {}).get("rotation_from") == old]
-        if done:                         # an earlier --apply already seeded it and stopped later: only verify
-            ref = done[0]["metadata"]["rotation_from_commit"]
+        info = seed_record(old, new)
+        if info is not None:                  # an earlier --apply already seeded it and stopped later: only verify
+            ref = info.get("rotation_from_commit", "")
+            if not ref:
+                sys.exit(f"REFUSED: the seed commit of {new} names rotation_from={old} but no rotation_from_commit")
+            assert_source_head(old, new, ref, "retry of an earlier seed")
             print(f"seed: {new} was already seeded from {old} at {ref[:16]} (earlier run): verifying only")
             verify(old, ref, new)
             return
         sys.exit(f"REFUSED: main of {new} is not empty ({len(have)} objects): a seed goes only into a new repository")
-    head = api("GET", f"/repositories/{q(old)}/refs/main/commits", amount=1)["results"][0]
-    print(f"seed: main of {old} at {head['id'][:16]} ({datetime.fromtimestamp(head['creation_date'], UTC):%Y-%m-%d %H:%M} UTC)")
+    old_head = api("GET", f"/repositories/{q(old)}/refs/main/commits", amount=1)["results"][0]
+    print(f"seed: main of {old} at {old_head['id'][:16]} ({datetime.fromtimestamp(old_head['creation_date'], UTC):%Y-%m-%d %H:%M} UTC)")
     started = time.monotonic()
-    src = [o for o in objects(old, head["id"]) if not o["path"].startswith(SKIP)]     # a fixed commit, not a moving main
+    src = [o for o in objects(old, old_head["id"]) if not o["path"].startswith(SKIP)]     # a fixed commit, not a moving main
     print(f"  listed {len(src)} objects in {time.monotonic() - started:.1f} s")
     if api("GET", f"/repositories/{q(new)}/branches/{SEED}", ok404=True) is not None:
         api("DELETE", f"/repositories/{q(new)}/branches/{SEED}")      # a seed that died half-way: start again
@@ -230,35 +271,63 @@ def seed(old: str, new: str, workers: int = 8) -> None:
 
     # ADR-021 step 7: what traceability needs from the old repository, as plain files in the new one
     t1 = time.monotonic()
-    lines = [json.dumps({k: c.get(k) for k in ("id", "parents", "committer", "message", "creation_date", "metadata")},
-                        ensure_ascii=False) for c in paged(f"/repositories/{q(old)}/refs/{head['id']}/commits")]
-    tags = {t["id"]: t["commit_id"] for t in paged(f"/repositories/{q(old)}/tags")}
-    for path, data in ((f"_archive/{old}/commits.jsonl", ("\n".join(lines) + "\n").encode()),
-                       (f"_archive/{old}/tags.json", json.dumps(tags, indent=1, sort_keys=True).encode())):
+    archive = archive_files(old, old_head["id"])
+    for path, data in archive.items():
         api("POST", f"/repositories/{q(new)}/branches/{SEED}/objects", raw=data, path=path)
-    print(f"  archive: {len(lines)} commits of main and {len(tags)} tags of {old} in _archive/{old}/ "
+    n_commits = archive[f"_archive/{old}/commits.jsonl"].count(b"\n")
+    n_tags = len(json.loads(archive[f"_archive/{old}/tags.json"]))
+    print(f"  archive: {n_commits} commits of main and {n_tags} tags of {old} in _archive/{old}/ "
           f"({time.monotonic() - t1:.1f} s)")
-    info = {"rotation_from": old, "rotation_from_commit": head["id"], "objects": str(len(src)), "bytes": str(moved)}
+    # First execution, not only the retry: the copy above took minutes, so re-read the CURRENT head of the
+    # source immediately before recording the seed commit and merging. If main of <old> moved, the copy is
+    # stale and the rotation must stop here, before anything is committed into <new>.
+    assert_source_head(old, new, old_head["id"], "before the seed commit and merge")
+    info = {"rotation_from": old, "rotation_from_commit": old_head["id"], "objects": str(len(src)), "bytes": str(moved)}
     api("POST", f"/repositories/{q(new)}/branches/{SEED}/commits",
-        {"message": f"rotation: state of {old} main ({head['id'][:12]})", "metadata": info})
+        {"message": f"rotation: state of {old} main ({old_head['id'][:12]})", "metadata": info})
     merged = api("POST", f"/repositories/{q(new)}/refs/{SEED}/merge/main",
                  {"message": f"rotation: state of {old} main", "metadata": info})
     api("DELETE", f"/repositories/{q(new)}/branches/{SEED}")
     print(f"  seed merged into main of {new}: {merged.get('reference', '')[:16]}")
-    verify(old, head["id"], new)
+    verify(old, old_head["id"], new)
+    # ...and once more at the end of the seed: the head of the source must still be the recorded commit.
+    assert_source_head(old, new, old_head["id"], "after the seed")
     print(f"seed done: {len(src)} objects, {mb(moved)}, copy {copy_s:.1f} s, total {time.monotonic() - started:.1f} s")
 
 
 def verify(old: str, old_ref: str, new: str) -> None:
-    """Every object of the old main is on the new main with the same checksum and size (and nothing else but _archive/)."""
+    """Every object of the old main is on the new main with the same checksum and size. That includes the
+    _archive/<older>/ of EARLIER rotations, which the seed copied like any other object (ignoring all of _archive/
+    on the new side broke B->C: the archive of A is ordinary payload in B and must arrive in C). The only paths
+    allowed to exist solely in the new repository are this rotation's own _archive/<old>/; it is verified, not
+    ignored: the file set must be exactly {commits.jsonl, tags.json} and each file's bytes are recomputed from the
+    old repository (archive_files) and compared."""
     a = {o["path"]: (o["checksum"], o["size_bytes"]) for o in objects(old, old_ref) if not o["path"].startswith(SKIP)}
-    b = {o["path"]: (o["checksum"], o["size_bytes"]) for o in objects(new)
-         if not o["path"].startswith(SKIP + ("_archive/",))}
+    prefix = f"_archive/{old}/"
+    listed = {o["path"]: o for o in objects(new) if not o["path"].startswith(SKIP)}
+    b = {p: (o["checksum"], o["size_bytes"]) for p, o in listed.items() if not p.startswith(prefix)}
+    fresh = {p: o for p, o in listed.items() if p.startswith(prefix)}
     missing = sorted(set(a) - set(b)); extra = sorted(set(b) - set(a))
     differ = sorted(p for p in set(a) & set(b) if a[p] != b[p])
-    print(f"  verify: {len(a)} in {old}, {len(b)} in {new}: missing {len(missing)}, extra {len(extra)}, different {len(differ)}")
-    if missing or extra or differ:
-        for p in (missing + extra + differ)[:10]:
+    expected = archive_files(old, old_ref)
+    arc_missing = sorted(set(expected) - set(fresh))
+    arc_extra = sorted(set(fresh) - set(expected))
+    arc_differ = []
+    for p in sorted(set(expected) & set(fresh)):
+        want = expected[p]
+        if fresh[p]["size_bytes"] != len(want):
+            arc_differ.append(p); continue
+        got = api("GET", f"/repositories/{q(new)}/refs/main/objects", path=p)
+        if isinstance(got, (dict, list)):          # served as application/json: compare the re-serialized value
+            got = json.dumps(got, indent=1, sort_keys=True).encode()
+        if got != want:
+            arc_differ.append(p)
+    print(f"  verify: {len(a)} in {old}, {len(b)} in {new} (+{len(fresh)} files of _archive/{old}/): "
+          f"missing {len(missing)}, extra {len(extra)}, different {len(differ)}, archive missing {len(arc_missing)}, "
+          f"archive extra {len(arc_extra)}, archive different {len(arc_differ)}")
+    bad = missing + extra + differ + arc_missing + arc_extra + arc_differ
+    if bad:
+        for p in bad[:10]:
             print("   ", p)
         sys.exit("VERIFY FAILED")
 
@@ -316,8 +385,23 @@ def bootstrap(old: str, new: str) -> None:
         finally:
             api("DELETE", f"/repositories/{q(new)}/branches/{branch}", ok404=True)
         print(f"  LATEST_STABLE of {new} -> {tag} (merged; hook release_pointer_pre_merge passed)")
-    set_metadata(new, {"rotation_from": old, "rotation_started_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                       "rotation_bootstrap_release": tag})
+    old_repo = repo(old)
+    if old_repo is None:
+        sys.exit(f"REFUSED: {old} does not exist; cannot record the rotation source bucket")
+    old_bucket = bucket_of(old_repo)[0]
+    existing = metadata(new)
+    same_rotation = existing.get("rotation_from") == old
+    if same_rotation and existing.get("rotation_old_bucket") not in (None, "", old_bucket):
+        sys.exit(f"REFUSED: source bucket changed during rotation {old} -> {new}")
+    rotation_id = existing.get("rotation_id", "") if same_rotation else ""
+    started = existing.get("rotation_started_at", "") if same_rotation else ""
+    now = datetime.now(UTC)
+    if not rotation_id:
+        rotation_id = now.strftime("%Y%m%dT%H%M%S.%fZ")  # unique per rotation, preserved by retries
+    if not started:
+        started = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    set_metadata(new, {"rotation_from": old, "rotation_id": rotation_id, "rotation_started_at": started,
+                       "rotation_bootstrap_release": tag, "rotation_old_bucket": old_bucket})
 
 
 # ---------------------------------------------------------------- the old repository: read-only, then deleted
@@ -325,21 +409,203 @@ def read_only(old: str, new: str) -> None:
     rules = api("GET", f"/repositories/{q(old)}/settings/branch_protection")
     now = datetime.now(UTC)
     meta = metadata(old)
-    if "rotation_previous_protection" not in meta:            # kept for `writable` (the local drill only)
-        meta_prev = {"rotation_previous_protection": json.dumps(rules)}
+    new_meta = metadata(new)
+    old_repo, new_repo = repo(old), repo(new)
+    if old_repo is None or new_repo is None:
+        sys.exit(f"REFUSED: source or destination does not exist; cannot make {old} read-only")
+    rotation_id = new_meta.get("rotation_id", "")
+    if new_meta.get("rotation_from") != old or not rotation_id:
+        sys.exit(f"REFUSED: {new} has no current rotation_id for {old} -> {new}")
+    source_bucket = bucket_of(old_repo)[0]
+    if new_meta.get("rotation_old_bucket") != source_bucket:
+        sys.exit(f"REFUSED: {new} does not prove source bucket {source_bucket}")
+    new_head = head(new)["id"]
+    new_bucket = bucket_of(new_repo)[0]
+    if meta.get("rotated_to") not in (None, "", new):
+        sys.exit(f"REFUSED: {old} is already rotated to {meta['rotated_to']}, not {new}")
+    # Immediately before the FIRST write, re-prove the source head on the first execution too (seed's retry
+    # path checks it as well): main of <old> must still be the exact commit the seed of <new> recorded.
+    # main only moves forward, so a different head means the pause did not hold and <new> holds a stale copy.
+    record = seed_record(old, new)
+    if not record or not record.get("rotation_from_commit"):
+        sys.exit(f"REFUSED: {new} has no seed commit recording rotation_from={old} with a rotation_from_commit; "
+                 f"cannot prove {old} did not advance since the seed, refusing to make it read-only")
+    assert_source_head(old, new, record["rotation_from_commit"], "immediately before read-only")
+    # Save original protection AND the destination baseline BEFORE the first PUT. The ID scopes every later
+    # resume/undo check to THIS rotation; a retry must prove the same ID, head and bucket.
+    expected = {"rotation_new_head": new_head, "rotation_new_bucket": new_bucket, "rotation_id": rotation_id}
+    baseline_keys = {"rotation_previous_protection", *expected.keys()}
+    present = baseline_keys & meta.keys()
+    # In A->B->C, B still carries only the identity of the rotation where it was the DESTINATION. That is not an
+    # incomplete B->C baseline: replace that historical ID and record a fresh baseline. Any other partial/complete
+    # baseline remains fail-closed, because it could be a crashed retry or a repository with an ambiguous history.
+    historical_destination = (present == {"rotation_id"} and meta.get("rotation_id") != rotation_id
+                              and bool(meta.get("rotation_from")) and not meta.get("rotation_state")
+                              and not meta.get("rotated_to"))
+    if present and not historical_destination:
+        if present != baseline_keys:
+            sys.exit(f"REFUSED: incomplete rotation baseline in {old}: {sorted(present)}")
+        if any(meta[key] != value for key, value in expected.items()):
+            sys.exit(f"REFUSED: {new} changed since the recorded rotation baseline; refusing retry")
     else:
-        meta_prev = {}
+        set_metadata(old, {"rotation_previous_protection": json.dumps(rules), **expected})
+    same_rotation = meta.get("rotation_id") == rotation_id
+    rotated_at = meta.get("rotated_at", "") if same_rotation else ""
+    delete_not_before = meta.get("delete_not_before", "") if same_rotation else ""
+    if not rotated_at:
+        rotated_at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    if not delete_not_before:
+        try:
+            rotated = datetime.fromisoformat(rotated_at.replace("Z", "+00:00"))
+        except ValueError:
+            sys.exit(f"REFUSED: invalid rotated_at {rotated_at!r}")
+        delete_not_before = (rotated + timedelta(days=READ_ONLY_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     api("PUT", f"/repositories/{q(old)}/settings/branch_protection", [{"pattern": "*"}])
-    set_metadata(old, {**meta_prev, "rotation_state": "read-only", "rotated_to": new,
-                       "rotated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                       "delete_not_before": (now + timedelta(days=READ_ONLY_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")})
+    # Re-prove the source head in the window between the protection PUT and the state metadata. If main of
+    # <old> advanced there, the restrictive protection STAYS applied (writes are never reopened) and the
+    # rotation refuses loudly instead of recording read-only over a moved source.
+    current = head(old)["id"]
+    if current != record["rotation_from_commit"]:
+        sys.exit(f"REFUSED: main of {old} advanced to {current[:16]} between the branch-protection PUT and the "
+                 f"read-only metadata (seeded from {record['rotation_from_commit'][:16]}). The restrictive "
+                 f"protection (pattern *) STAYS applied — writes are NOT reopened. {new} holds a stale copy: "
+                 f"investigate what wrote to {old} while paused, then redo the seed into a fresh repository.")
+    set_metadata(old, {"rotation_state": "read-only", "rotated_to": new,
+                       "rotated_at": rotated_at, "delete_not_before": delete_not_before})
     print(f"{old}: every branch protected (pattern *: no writes, no commits on any branch); "
-          f"metadata rotated_to={new}, delete_not_before={(now + timedelta(days=READ_ONLY_DAYS)):%Y-%m-%d}")
+          f"rotation_id={rotation_id}, delete_not_before={delete_not_before}")
+
+
+def source_head(old: str, new: str) -> None:
+    """Re-prove, immediately before deleting <old>, that main of <old> is still exactly the commit the seed of
+    <new> recorded: the read-only protection must have kept the source frozen for the whole 30 days. Called by
+    lakefs-rotate.sh delete-old between the confirmation and the DELETE (skip when <old> is already absent)."""
+    record = seed_record(old, new)
+    if not record or not record.get("rotation_from_commit"):
+        sys.exit(f"REFUSED: {new} has no seed commit recording rotation_from={old} with a rotation_from_commit; "
+                 f"cannot prove {old} stayed frozen since the seed, refusing the delete")
+    assert_source_head(old, new, record["rotation_from_commit"], "immediately before the delete")
+    print(f"{old}: main still at the seeded commit {record['rotation_from_commit'][:16]}")
+
+
+def resume_precondition(old: str, new: str) -> dict:
+    """Prove the destination before the first unpause; allow an explicit retry after a partial resume."""
+    meta = metadata(old)
+    destination_meta = metadata(new)
+    rotation_id = meta.get("rotation_id", "")
+    bad = []
+    if meta.get("rotation_state") != "read-only" or meta.get("rotated_to") != new:
+        bad.append(f"{old} is not the read-only source of a rotation to {new}")
+    if not rotation_id or destination_meta.get("rotation_id") != rotation_id \
+            or destination_meta.get("rotation_from") != old:
+        bad.append(f"{old} and {new} do not share the current rotation_id")
+    baseline = meta.get("rotation_new_head", "")
+    bucket = meta.get("rotation_new_bucket", "")
+    if not baseline or not bucket:
+        bad.append("rotation_new_head/rotation_new_bucket are absent")
+    destination = repo(new)
+    if destination is None:
+        bad.append(f"destination repository {new} does not exist")
+    resumed = bool(rotation_id) and meta.get("rotation_resume_id") == rotation_id
+    if resumed and not meta.get("rotation_resumed_at"):
+        bad.append("current rotation has rotation_resume_id but no rotation_resumed_at")
+    if not bad:
+        if bucket_of(destination)[0] != bucket:
+            bad.append(f"{new} is not in the recorded bucket {bucket}")
+        # Only a resume marked with THIS rotation_id relaxes the head check on retry. A timestamp left by an
+        # earlier A->B rotation is historical and cannot authorize B->C.
+        if not resumed and head(new)["id"] != baseline:
+            bad.append(f"{new} main moved before the first resume (expected {baseline})")
+    if bad:
+        for message in bad:
+            print(f"REFUSED: {message}", file=sys.stderr)
+        raise SystemExit(1)
+    return meta
+
+
+def resume_check(old: str, new: str) -> None:
+    resume_precondition(old, new)
+    print(f"{new}: destination, bucket and rotation state verified")
+
+
+def mark_resumed(old: str, new: str) -> None:
+    """Record the point after which undo-read-only is forbidden, even if resume later fails."""
+    meta = resume_precondition(old, new)
+    rotation_id = meta["rotation_id"]
+    current_resume = meta.get("rotation_resume_id") == rotation_id
+    stamp = meta.get("rotation_resumed_at") if current_resume else datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if not current_resume:
+        set_metadata(old, {**meta, "rotation_resume_id": rotation_id, "rotation_resumed_at": stamp})
+    new_meta = metadata(new)                 # independent evidence if old was deleted and only bucket removal remains
+    if new_meta.get("rotation_resume_id") != rotation_id or new_meta.get("rotation_resumed_at") != stamp:
+        set_metadata(new, {**new_meta, "rotation_resume_id": rotation_id, "rotation_resumed_at": stamp})
+    print(f"{old}: resume {rotation_id} recorded; undo-read-only is no longer allowed")
+
+
+def parse_protection(raw) -> list:
+    """The branch-protection rules saved before the rotation. Raises ValueError with the reason when the value is
+    absent or malformed: undo restores EXACTLY what was there, so it must never fall back to a guessed rule (the
+    old default '[{"pattern": "main"}]' could silently reopen a repository whose real protection was different).
+    Every repository this platform creates is born with main protected (scripts/lakefs-repo.sh), so an empty list
+    is impossible metadata too and is refused."""
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError("absent")
+    try:
+        rules = json.loads(raw)
+    except ValueError:
+        raise ValueError("not valid JSON") from None
+    if not isinstance(rules, list) or not rules or any(
+            not isinstance(r, dict) or not isinstance(r.get("pattern"), str) or not r["pattern"] for r in rules):
+        raise ValueError('not a non-empty list of {"pattern": ...} rules')
+    return rules
+
+
+def undo_precondition(old: str) -> str:
+    """Return the new repository only if going back is still provably safe for THIS rotation."""
+    meta = metadata(old)
+    new = meta.get("rotated_to", "")
+    rotation_id = meta.get("rotation_id", "")
+    bad = []
+    if meta.get("rotation_state") != "read-only" or not new or not rotation_id:
+        bad.append(f"{old} has no active read-only rotation with a rotation_id")
+    if rotation_id and meta.get("rotation_resume_id") == rotation_id:
+        bad.append(f"resume {rotation_id} already started; fix forward, do not reopen {old}")
+    baseline = meta.get("rotation_new_head", "")
+    bucket = meta.get("rotation_new_bucket", "")
+    if not baseline or not bucket:
+        bad.append("rotation_new_head/rotation_new_bucket are absent")
+    try:
+        parse_protection(meta.get("rotation_previous_protection"))
+    except ValueError as why:
+        bad.append(f"rotation_previous_protection is {why}; undo must restore a provable protection, not a guess")
+    if new and rotation_id and metadata(new).get("rotation_id") != rotation_id:
+        bad.append(f"{new} does not share rotation_id {rotation_id}")
+    destination = repo(new) if new and not bad else None
+    if new and not bad and destination is None:
+        bad.append(f"destination repository {new} does not exist")
+    if not bad:
+        if bucket_of(destination)[0] != bucket:
+            bad.append(f"{new} is not in the recorded bucket {bucket}")
+        if head(new)["id"] != baseline:
+            bad.append(f"{new} main moved from the recorded rotation head {baseline}")
+    if bad:
+        for message in bad:
+            print(f"REFUSED: {message}", file=sys.stderr)
+        raise SystemExit(1)
+    return new
+
+
+def undo_check(old: str) -> None:
+    print(undo_precondition(old))
 
 
 def writable(old: str) -> None:
+    undo_precondition(old)                 # repeats every check, including rotation_previous_protection
     meta = metadata(old)
-    prev = json.loads(meta.get("rotation_previous_protection", '[{"pattern": "main"}]'))
+    try:
+        prev = parse_protection(meta.get("rotation_previous_protection"))
+    except ValueError as why:
+        sys.exit(f"REFUSED: rotation_previous_protection of {old} is {why}; refusing to guess the protection")
     api("PUT", f"/repositories/{q(old)}/settings/branch_protection", prev)
     keys = [k for k in meta if k.startswith("rotat") or k == "delete_not_before"]
     if keys:
@@ -347,10 +613,23 @@ def writable(old: str) -> None:
     print(f"{old}: protection back to {prev}; rotation metadata removed ({', '.join(keys) or 'none'})")
 
 
+def bucket_exists(name: str) -> None:
+    """Print exactly true/false from the structured S3 API; SDK errors propagate non-zero."""
+    buckets = s3().list_buckets().get("Buckets", [])
+    print("true" if any(bucket.get("Name") == name for bucket in buckets) else "false")
+
+
+def bucket_others(old: str, bucket: str) -> None:
+    """List every repository in bucket, following lakeFS pagination (deletion precondition)."""
+    others = [r["id"] for r in paged("/repositories") if r["id"] != old
+              and urllib.parse.urlparse(r.get("storage_namespace", "")).netloc == bucket]
+    print(" ".join(others))
+
+
 def status(name: str) -> None:
     r = repo(name)
     if r is None:
-        print(f"{name}: does not exist"); return
+        sys.exit(f"{name}: does not exist")
     head = api("GET", f"/repositories/{q(name)}/refs/main/commits", amount=1)["results"][0]
     import re
     rel = sorted((t for t in paged(f"/repositories/{q(name)}/tags") if re.match(r"^gold-v\d+\.\d+\.\d+_\d{12}$", t["id"])),
@@ -389,7 +668,10 @@ def merge_refused(name: str) -> None:
 if __name__ == "__main__":
     cmd, *args = sys.argv[1:] or ["help"]
     fns = {"measure": measure, "seed": seed, "verify": lambda o, n: verify(o, "main", n), "bootstrap": bootstrap,
-           "read-only": read_only, "writable": writable, "status": status, "merge-refused": merge_refused}
+           "read-only": read_only, "source-head": source_head, "resume-check": resume_check,
+           "mark-resumed": mark_resumed, "undo-check": undo_check,
+           "writable": writable, "status": status, "bucket-exists": bucket_exists,
+           "bucket-others": bucket_others, "merge-refused": merge_refused}
     if cmd not in fns:
         sys.exit(__doc__)
     fns[cmd](*args)

@@ -20,7 +20,7 @@ secret_value despesas despesas app-db-url | url_password | {
   printf '%s\n' "$pw"
   cat <<'SQL'
 SELECT format('CREATE ROLE despesas_app LOGIN NOBYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD %L', :'pw') WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'despesas_app') \gexec
-SELECT format('ALTER ROLE despesas_app PASSWORD %L', :'pw') \gexec
+SELECT format('ALTER ROLE despesas_app LOGIN PASSWORD %L', :'pw') \gexec
 ALTER ROLE despesas_app CONNECTION LIMIT 10;
 ALTER ROLE despesas_app SET statement_timeout = '30s';
 GRANT CONNECT ON DATABASE despesas TO despesas_app;

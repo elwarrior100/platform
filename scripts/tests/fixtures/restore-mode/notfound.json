@@ -1,0 +1,14 @@
+{
+  "nodeName": "fake-node",
+  "applications": {
+    "root": {"automated": false, "sync": "Synced", "health": "Healthy"},
+    "ingest": {"automated": false, "sync": "Synced", "health": "Healthy"}
+  },
+  "applicationsets": {
+    "projects": {"automated": false, "resourcesUpToDate": "True", "errorOccurred": null}
+  },
+  "deployments": {},
+  "cronjobs": {},
+  "jobs": [],
+  "pods": []
+}

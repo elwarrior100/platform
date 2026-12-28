@@ -25,7 +25,7 @@ secret_value monitoring grafana-live GRAFANA_LIVE_PASSWORD | {
   printf '%s\n' "$pw"
   cat <<'SQL'
 SELECT format('CREATE ROLE grafana_live LOGIN PASSWORD %L', :'pw') WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'grafana_live') \gexec
-SELECT format('ALTER ROLE grafana_live PASSWORD %L', :'pw') \gexec
+SELECT format('ALTER ROLE grafana_live LOGIN PASSWORD %L', :'pw') \gexec
 ALTER ROLE grafana_live SET statement_timeout = '10s';
 ALTER ROLE grafana_live CONNECTION LIMIT 5;
 GRANT CONNECT ON DATABASE ingest TO grafana_live;
@@ -42,7 +42,7 @@ if kubectl -n ops get secret ops-monitor >/dev/null 2>&1; then
     printf '%s\n' "$pw"
     cat <<'SQL'
 SELECT format('CREATE ROLE ops_monitor LOGIN PASSWORD %L', :'pw') WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'ops_monitor') \gexec
-SELECT format('ALTER ROLE ops_monitor PASSWORD %L', :'pw') \gexec
+SELECT format('ALTER ROLE ops_monitor LOGIN PASSWORD %L', :'pw') \gexec
 ALTER ROLE ops_monitor SET statement_timeout = '10s';
 ALTER ROLE ops_monitor CONNECTION LIMIT 2;
 GRANT CONNECT ON DATABASE ingest TO ops_monitor;

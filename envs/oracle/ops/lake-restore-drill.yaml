@@ -176,7 +176,13 @@ spec:
                       return json.load(urllib.request.urlopen(urllib.request.Request(url, headers={"Authorization": AUTH}), timeout=60))
                   print("dump set:", open("/work/SET").read().strip())
                   current = os.environ["LAKEFS_REPOSITORY"]
-                  listed_repos = [r["id"] for r in api("/repositories", amount=1000)["results"]]
+                  listed_repos = []; after = ""
+                  while True:
+                      page = api("/repositories", amount=1000, after=after)
+                      listed_repos.extend(r["id"] for r in page["results"])
+                      if not page["pagination"]["has_more"]:
+                          break
+                      after = page["pagination"]["next_offset"]
                   for other in sorted(set(listed_repos) - {current}):   # e.g. the old one, read-only for 30 days
                       print(f"{other}: in the dump, not checked (its bucket is not in the lake copy)")
                   if current not in listed_repos:
@@ -184,6 +190,10 @@ spec:
                   repos = [current]
                   failed = False
                   for repo in repos:
+                      # Evidence consumed by scripts/lake_prune_proof.py: bind this repository to the bucket
+                      # whose catalog restore-objects actually used; a drill of another copy is not a proof.
+                      info = api(f"/repositories/{repo}")
+                      print(f"{repo}: storage_namespace {info.get('storage_namespace', '')}")
                       head = api(f"/repositories/{repo}/refs/main/commits", amount=1)["results"][0]
                       listed = ok = sized = bad = 0; after = ""
                       while True:

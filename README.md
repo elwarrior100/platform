@@ -75,7 +75,8 @@ docs/runbook.md        what to do when something happens (alarms, restores, rebu
 
 ## Prerequisites
 - Tools: `kubectl`, `helm`, `terraform` 1.15, `oci` CLI, `tailscale`, `limactl` (local), `rclone`, `shellcheck`,
-  `kubeconform`, `gitleaks` (for `make validate`).
+  `kubeconform`, `gitleaks`, `trivy`, `uv` and `python3` (for `make validate`). The real restore role test also uses
+  PostgreSQL `initdb`/`pg_ctl`/`psql` when available locally (explicit SKIP otherwise); CI installs `postgresql`.
 - An OCI account with `~/.oci/config` (profile DEFAULT) and an SSH key at `~/.ssh/id_ed25519.pub`.
 - A Tailscale tailnet; the Oracle VM joins it tagged `tag:platform` (policy copy: `envs/oracle/tailscale-policy.hujson`).
 - **Every script defaults to the LOCAL cluster.** For Oracle, always `export KUBECONFIG=~/.kube/oracle.yaml` first;
@@ -101,17 +102,13 @@ docs/runbook.md        what to do when something happens (alarms, restores, rebu
 6. `./scripts/argocd-admin-password.sh`, `./scripts/openmetadata-admin-password.sh` (passwords from the vault).
 7. `./scripts/ui.sh` to open the web UIs.
 
-## Bootstrap: Oracle from zero
-Read docs/runbook.md, "The VM is lost entirely", first: it lists the **cost traps** of a rebuild (an orphaned boot
-volume, the cost-guard quota, the pinned private IP, the VM import). In short:
-1. `terraform/oracle` (README inside): `terraform init -backend-config=backend.hcl`, read the plan (exactly one VM),
-   `terraform apply`.
-2. Join Tailscale from the OCI serial console (`tailscale up --advertise-tags=tag:platform --hostname=platform-oracle`),
-   disable key expiry in the Tailscale console.
-3. `./envs/oracle/bootstrap-vm.sh` (kubelet settings, swap, k3s, Tailscale Services; writes `~/.kube/oracle.yaml`).
-4. `export KUBECONFIG=~/.kube/oracle.yaml`; `./scripts/install-argocd.sh`; `kubectl apply -f envs/oracle/root-app.yaml`;
-   `./scripts/wait-secrets.sh` (Oracle reads the vault with the VM's instance principal: no key).
-5. Restore the databases and the lake from the backups (runbook), then steps 4–6 of the local list as needed.
+## Bootstrap: Oracle from zero — **BLOCKED (2026-12-27)**
+Do **not** run the old `terraform apply` → root auto-sync → `wait-secrets` → `restore-mode on` sequence. The root
+Application can start writers before restore mode pauses them. A safe empty-cluster rebuild needs a paused bootstrap
+that also provisions Postgres/ESO without starting writers, plus a successful drill; that procedure does not exist yet.
+See `docs/runbook.md`, "The VM is lost entirely", for the block and the cost traps (orphaned boot volume, cost-guard
+quota, pinned private IP and VM import). Restores are supported **only on an existing cluster** with `restore-mode.sh
+on` + `check` first.
 
 ## Secrets
 No secret value is in this repository, in Terraform state or in command arguments. They live in the **OCI Vault**
@@ -125,10 +122,16 @@ to read a restored lakeFS database.
 - No inbound port open to the internet (`terraform/oracle/network.tf`); SSH and the web UIs go through Tailscale
   (`https://<airflow|grafana|argocd|lakefs|openmetadata>.taila669aa.ts.net`).
 - Admission policies (`platform/k8s/admission`): no pod in a namespace without `platform/network-reviewed`; no
-  privileged/hostPID/hostIPC/hostPath pods, added capabilities or debug containers outside kube-system; no hostNetwork;
-  ExternalSecrets limited to their own vault prefix. Pod Security `baseline` on every namespace.
+  privileged/hostPID/hostIPC/hostPath pods, added capabilities or debug containers outside kube-system; no hostNetwork
+  outside kube-system. `kube-system` is an operational exception for node-exporter (`hostNetwork: false`, network
+  collectors disabled). Direct pod creation is restricted there, but platform-repo/Argo writers are already fully
+  trusted; the namespace is not a security boundary against them.
+  Dependent network alerts/recording rules are disabled; the non-network recording rules are preserved in a custom
+  `PrometheusRule`. Default network dashboard panels are intentionally empty and are not host-health evidence.
+  ExternalSecrets limited to their own vault prefix. Pod Security `baseline` on workload namespaces.
 - Network policies: default-deny egress with allow-lists, ingress to the data services only from their clients, the
-  cloud metadata endpoint (the VM's identity) reachable only by `external-secrets`, `backup` and `ops`.
+  cloud metadata endpoint (the VM's identity) reachable only by `external-secrets`, `backup` and `ops`. A hostNetwork
+  pod in `kube-system` would bypass these policies and must be reviewed as a new metadata exception; none is deployed.
 - Argo CD AppProjects: a project deploys only into its own namespaces, from this repository, nothing cluster-wide.
 - Least-privilege OCI IAM: the VM may create and read backups but never overwrite or delete them; the cost guard may
   create a quota but not lift it.
@@ -180,9 +183,9 @@ The runbook's "Safeguards" table lists every guard.
 - `validate.yml` (every push): gitleaks over the whole history, both environments rendered, kubeconform, Terraform
   fmt/validate, shellcheck, Trivy config scan, the bootstrap order, the GC-vs-dumps retention invariant; weekly, the
   Oracle service ranges used by the egress policies. **A red run blocks promotion.**
-- `bootstrap.yml`: a fresh kind cluster bootstraps both environments exactly as documented.
+- `bootstrap.yml`: on a throw-away kind cluster, proves app-of-apps order and manifest generation for both environments at the exact SHA. It is **not** a restore drill or evidence that the blocked empty-cluster Oracle rebuild is safe.
 - `images.yml`: builds and scans `images/*` on arm64; weekly re-scan of every deployed image.
-- Locally: `make validate` runs the same checks.
+- Locally: `make validate` mirrors the `validate` job's checks and paths (including the CRD catalog and Trivy), except pinned tool installation and the scheduled OCI-ranges job. CI installs promtool 3.5.0 by checksum and sets `REQUIRE_PROMTOOL=1`; locally an absent promtool is an explicit SKIP, or a failure with `REQUIRE_PROMTOOL=1 make monitoring-isolation`.
 
 ## Script index
 | Script | What it does |
@@ -202,8 +205,9 @@ The runbook's "Safeguards" table lists every guard.
 | `ui.sh` | tunnels to the web UIs |
 | `vm-start.sh` / `vm-stop.sh` | start / cleanly stop the local VM |
 | `pg-restore-test.sh` / `lake-restore-test.sh` | prove the database / lake backups restore |
+| `restore-mode.sh` / `restore-databases.sh` | fail-closed restore on an **existing** cluster; automated empty-cluster rebuild is blocked until a paused bootstrap exists and is drilled |
 | `lakefs-gc-sweep.sh` | delete exactly a reviewed GC mark |
-| `lake-backup-prune.sh` | exceptional manual prune of the lake copy (normally lifecycle rules do it) |
+| `lake-backup-prune.sh` | dry-run-only inspection of lake-copy prune candidates (`--apply` is refused: confused deputy — the VM can write the prefix the names come from; the OCI lifecycle rules do the expiring) |
 | `cost-guard-resume.sh` | resume after the cost guard stopped the VM |
 | `check-oci-cidrs.sh` | has Oracle changed the service ranges? (CI, weekly) |
 | `deployed-images.sh` | every deployed image (CI re-scan) |

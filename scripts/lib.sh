@@ -19,7 +19,8 @@ url_password() { python3 -c 'import sys, urllib.parse; print(urllib.parse.unquot
 
 # ensure_pg_role <role> <database>: reads the password on stdin and makes sure the role (with that password)
 # and its database exist in the platform PostgreSQL. Idempotent: on a new cluster it creates them, on an
-# existing one it only re-applies the same password.
+# existing one it only re-applies the same password. The ALTER also re-applies LOGIN: a role created NOLOGIN
+# (e.g. bare CREATE ROLE from a filtered globals.sql restore) gets login back with THIS environment's password.
 ensure_pg_role() {
   local role="$1" db="$2"
   {
@@ -29,7 +30,7 @@ ensure_pg_role() {
     printf '%s\n' "$pw"
     cat <<SQL
 SELECT format('CREATE ROLE $role LOGIN PASSWORD %L', :'pw') WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '$role') \gexec
-SELECT format('ALTER ROLE $role PASSWORD %L', :'pw') \gexec
+SELECT format('ALTER ROLE $role LOGIN PASSWORD %L', :'pw') \gexec
 SELECT 'CREATE DATABASE $db OWNER $role' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '$db') \gexec
 SQL
   } | kubectl -n data exec -i postgres-0 -- sh -c 'read PW; psql -v ON_ERROR_STOP=1 -q -U postgres -d postgres -v pw="$PW" -f -'

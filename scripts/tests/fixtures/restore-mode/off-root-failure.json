@@ -1,0 +1,24 @@
+{
+  "nodeName": "fake-node",
+  "applications": {
+    "root": {"automated": true, "sync": "Synced", "health": "Healthy"},
+    "ingest": {"automated": true, "sync": "Synced", "health": "Healthy"}
+  },
+  "applicationsets": {
+    "projects": {"automated": true, "resourcesUpToDate": "True", "errorOccurred": null}
+  },
+  "deployments": {
+    "ingest/writer": {"replicas": 1, "statusReplicas": 1}
+  },
+  "cronjobs": {
+    "ingest/spool-retention": {"suspend": true},
+    "data/lakefs-gc": {"suspend": true},
+    "openmetadata/openmetadata-window": {"suspend": true},
+    "mlflow/mlflow-window": {"suspend": true},
+    "backup/pg-backup": {"suspend": true},
+    "backup/lake-sync": {"suspend": true},
+    "ops/lake-restore-drill": {"suspend": true}
+  },
+  "jobs": [],
+  "pods": []
+}

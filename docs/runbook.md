@@ -73,6 +73,8 @@ Every script defaults to the LOCAL cluster: export `KUBECONFIG=~/.kube/oracle.ya
    them in Airflow; delete a leftover `silver-<dt>-<hh>` branch first). Then reconcile (project: `tests/phase3/run.sh`).
 
 ## The VM is lost entirely (rebuild from git + Terraform + backups)
+**Blocked on 2026-12-27: do not execute steps 1–3 or create a replacement VM until the paused bootstrap in step 4
+ exists and has a successful drill.** The steps are kept as operational context, not as an approved runbook.
 Order matters; every step is from the repositories, the vault and Object Storage. Nothing on the old disk is needed.
 1. `cd terraform/oracle && terraform apply`: a new VM (new OCID; the dynamic group, its policies and the alarms
    follow it). It has no open port (network.tf), so the first login is through the OCI console: instance, "Console
@@ -84,21 +86,30 @@ Order matters; every step is from the repositories, the vault and Object Storage
    `envs/oracle/ingress/ingresses.yaml`, `envs/oracle/apps/ingress.yaml`, `scripts/ui.sh` and this runbook (grep for it).
 3. From the Mac: `./envs/oracle/bootstrap-vm.sh` (kubelet settings, swap, k3s, Tailscale Services), then
    `export KUBECONFIG=~/.kube/oracle.yaml` for EVERY step below (the scripts default to the local cluster).
-4. `./scripts/install-argocd.sh`, `kubectl apply -f envs/oracle/root-app.yaml`, `./scripts/wait-secrets.sh` (the
-   External Secrets Operator reads the vault with the new instance principal).
-5. **`./scripts/restore-mode.sh on` at once**, before anything writes: every app has selfHeal and the DAGs start
-   unpaused, so on a new cluster Airflow and the writer would fill an empty lake before the restore (modbus ADR-028).
-   It pauses Argo CD's auto-sync (the root app first) and scales to 0 the writer, the collector, Airflow's scheduler
-   and DAG processor, lakeFS, Superset and OpenMetadata.
-6. Download the newest COMPLETE dump set (`_COMPLETE`) from `platform-backups` into a folder, then
-   `./scripts/restore-databases.sh <folder>`: roles from `globals.sql` (skipping `postgres` and the ones that exist),
-   each database dropped `WITH (FORCE)` and recreated by `pg_restore --create`, then the `bootstrap-postgres-*`
-   scripts again (this environment's passwords; the TimescaleDB extension and the `live` schema, which the dumps leave
-   out). The old order (bootstrap first, then `pg_restore --create`) failed: the databases already existed.
-7. Restore the lake objects (section "Restore the lake").
-8. `./scripts/restore-mode.sh off`: the root app re-applies everything from git and each app scales back up.
-   `./scripts/install-airflow.sh` / `install-openmetadata.sh` only if their applications are not healthy. Check every
-   alarm returns to OK.
+4. **STOP — automated rebuild on an empty cluster is blocked (2026-12-27 review).** Do NOT run the old sequence
+   `install-argocd.sh` → `kubectl apply -f envs/oracle/root-app.yaml` → `wait-secrets.sh` → `restore-mode.sh on`.
+   The root Application has automated prune/selfHeal and can create writer/Airflow Applications before `on` pauses
+   them. A safe rebuild needs a paused bootstrap that creates root/Applications/ApplicationSets without automated
+   sync AND provisions Postgres/ESO without starting writers; that procedure does not yet exist or have a real drill.
+5. **Existing cluster only:** run `./scripts/restore-mode.sh on` and require `./scripts/restore-mode.sh check` to
+   pass before any restore. Download the newest COMPLETE dump set (`_COMPLETE`) from `platform-backups` into a folder,
+   then `./scripts/restore-databases.sh <folder>`. The globals filter emits ONLY locally generated `DO … CREATE ROLE`
+   blocks for validated plain names; every other source statement (ALTER/SET/GRANT/DO and all psql meta-commands)
+   is dropped. Covered roles get LOGIN and the target password from the bootstraps; a missing role not covered by a
+   bootstrap stays NOLOGIN and needs an explicit target bootstrap/GRANT. Each database is dropped `WITH (FORCE)` and
+   recreated by `pg_restore --create`. Restore the lake objects (section "Restore the lake"), then run
+   `./scripts/restore-mode.sh off` and check every alarm returns to OK.
+   **restore-mode semantics (2026-12-27 hardening).** `on` records the CronJobs it suspends in
+   `restore-mode-suspended-cronjobs` and those already suspended beforehand in
+   `restore-mode-pre-suspended-cronjobs`, next to the first KUBECONFIG path. After Argo CD is healthy, `off`
+   re-applies `suspend=true` to every pre-suspended CronJob (git may have reset it to false) and resumes ONLY the
+   main-recorded ones; the pre-suspended record has priority, including on a repeated `on`. Without the main file
+   `off` REFUSES and changes nothing, so run it from the same machine/KUBECONFIG as `on`. The main record is removed
+   first and the PRE record second: failure of the second leaves the main file absent and the next `off` refuses.
+   Rollback uses in-memory snapshots of BOTH records. `check` rejects every nonterminal or orphaned Job pod and every
+   `active>0`/invalid count; `active=0` alone is not proof. A Job passes only with no nonterminal pods AND either a
+   true Complete/Failed condition OR `spec.suspend=true`; succeeded/failed counts are not proof. A CronJob that must
+   remain suspended across a manual resume still needs `suspend: true` in its git manifest.
 Cost traps in a rebuild (zero cost: check each before `terraform apply`):
 - The lost VM's boot volume is KEPT by default when an instance is terminated in the console. Old 100 GB + new 100 GB
   is exactly the free 200 GB, with no room left: delete the orphan (or reuse it as the new boot volume, or restore
@@ -215,8 +226,14 @@ The lake copy is in bundles (ADR-016): a full one when the newest full is 7 days
 a catalog each time. The VM can never delete there (that makes the copy tamper-proof); Object Storage itself deletes
 `bundles/` and `catalog/` older than 9 days (lifecycle rule in terraform/oracle/backups.tf), so a restore (newest full
 + the incrementals after it) always finds what it needs, and the copy stays at about 2.5x the lake.
-`./scripts/lake-backup-prune.sh` remains for an exceptional manual prune only (dry run by default; every deletion is
-one request, `--max` caps a run, any delete error aborts and a final listing verifies that no candidate remains).
+`./scripts/lake-backup-prune.sh` remains for an exceptional manual prune **inspection only: it is dry-run only and
+refuses `--apply`**. Why: its candidates come from object names, catalogs and `timeCreated` inside
+`platform-lake-backup`, a prefix the VM can WRITE (ADR-013 lets the VM create/read but never delete) — a forged
+catalog or name would make your OCI identity delete what the VM-writable prefix claims (confused deputy), and
+`timeCreated` alone proves no provenance. Until candidates carry authenticated provenance from outside the
+VM-writable prefix, deletion stays with the OCI lifecycle rules above. The dry run still lists what a prune would
+candidate (`--max` caps a run); `--retired` additionally requires the drill proof bound to an explicit cluster and
+Job (`--context --cluster-uid --job-uid --owner-uid`, see the script header).
 The `objectstorage_requests_high` alarm warns when a day goes over 1,500 requests;
 `storage_high` when the copy passes 12 GB, `storage_total_high` when all Object Storage passes 15 GB.
 
@@ -254,6 +271,8 @@ without limit (~1.8 GB of metadata a year, the GC towards its 3 h deadline). Eac
 OWN bucket (`industrial-lake-<year>` in `lake-<year>`) with the state of the old main; the old one stays 30 days
 read-only, then is deleted. First real one: **1-1-2027** (`industrial-lake` -> `industrial-lake-2027`, `lake` -> `lake-2027`).
 Drilled on the local cluster on 2026-12-09 (times and output in modbus ADR-021, "Ensaio no local").
+Every rotation command requires an explicit `--env local|oracle` (or `LAKEFS_ROTATE_ENV`); the script never infers
+"local" from missing Oracle resources. Oracle markers are verified as a cross-check.
 
 **Reminder.** Early December: put "lakeFS rotation, runbook" in the calendar for 1 January and do the December steps.
 
@@ -266,27 +285,32 @@ Drilled on the local cluster on 2026-12-09 (times and output in modbus ADR-021, 
 2. The lake copy's read-only SeaweedFS key must read the new bucket too (restarts SeaweedFS: not on the day):
    `./scripts/seaweedfs-lake-reader.sh lake lake-2027`, then `KUBECONFIG=~/.kube/oracle.yaml ./scripts/seaweedfs-lake-reader.sh --apply`.
 3. Dry run on Oracle, to see the real numbers (nothing changes):
-   `KUBECONFIG=~/.kube/oracle.yaml ./scripts/lakefs-rotate.sh rotate industrial-lake industrial-lake-2027 lake-2027`
+   `KUBECONFIG=~/.kube/oracle.yaml ./scripts/lakefs-rotate.sh rotate industrial-lake industrial-lake-2027 lake-2027 --env oracle`
    It prints the size of main and of the bucket (`_lakefs/` = metadata), free disk, and the date of the newest FULL
    bundle of the old bucket's copy (a few Object Storage read requests).
 
 **On the day (~30 min of work, ~5 min without writes to the lake; the collector keeps the spool).**
 1. Dry run again (step 3 above). If it says **REFUSED: within 2 days of a full bundle** (the weekly full of `lake` fell
    on 30 or 31-12): either wait 1-2 days, or go on with `--accept-full-overlap` and, once the new copy has its full
-   verified by the drill, prune the old copy by hand (`./scripts/lake-backup-prune.sh --copy lake --retired`, dry run
-   first). Choose with the numbers the dry run shows (ADR-021 §5.2, point 4).
-2. `KUBECONFIG=~/.kube/oracle.yaml ./scripts/lakefs-rotate.sh rotate industrial-lake industrial-lake-2027 lake-2027 --apply`
+   verified by the drill, inspect what pruning the old copy would candidate (`./scripts/lake-backup-prune.sh --copy
+   lake --retired --new-copy lake-2027 --repository industrial-lake-2027 --drill-job <kept-ops-job> --context <ctx>
+   --cluster-uid <uid> --job-uid <uid> --owner-uid <uid>`, dry run only — `--apply` is refused, see "The lake copy
+   cleans itself"). Choose with the numbers the dry run shows (ADR-021 §5.2, point 4).
+2. `KUBECONFIG=~/.kube/oracle.yaml ./scripts/lakefs-rotate.sh rotate industrial-lake industrial-lake-2027 lake-2027 --apply --env oracle`
    pause (Argo CD auto-sync off, writer and scheduler at 0) -> bucket + repository (`lakefs-repo.sh`) -> copy of main
    inside SeaweedFS (server-side, EUR 0) + `_archive/industrial-lake/` (commit log, tags) -> hooks (the project's
    `quality/install_hooks.py`, from `$MODBUS_DIR`) -> start-up release (the release LATEST_STABLE named, re-tagged
-   with the same name) + LATEST_STABLE -> old repository read-only (branch protection `*`). If a step fails, fix and
-   run the same command again: it continues (every step is idempotent).
+   with the same name) + LATEST_STABLE -> old repository read-only (branch protection `*`, with the exact new head
+   recorded for a possible undo). If a step fails, fix and run the same command again: repository steps are
+   idempotent. **Exception:** if it stopped after creating only the bucket, the script refuses for inspection; if the
+   bucket is empty, remove it or run `scripts/lakefs-repo.sh <new> <new-bucket>` once before rerunning.
 3. `envs/oracle/lake/lake.env`: `LAKEFS_REPOSITORY=industrial-lake-2027`, `LAKE_BUCKET=lake-2027`; commit, push,
    `./scripts/promote-oracle.sh`. (The local cluster has its own `envs/local/lake/lake.env`: rotate it separately, or not.)
-4. `KUBECONFIG=~/.kube/oracle.yaml ./scripts/lakefs-rotate.sh resume industrial-lake industrial-lake-2027 --apply`
+4. `KUBECONFIG=~/.kube/oracle.yaml ./scripts/lakefs-rotate.sh resume industrial-lake industrial-lake-2027 --apply --env oracle`
    Argo CD back on (new ConfigMaps, replicas), writer restarted and checked, first bronze commit in the new repository,
-   spool <-> bronze reconciliation, then a dump, the FIRST copy of `lake-2027` (FULL: its catalog folder
-   `catalog/lake-2027/` is empty) and the restore drill. The old repository is no longer copied, GC'd or checked.
+   mandatory spool <-> bronze reconciliation, then a dump, the FIRST copy of `lake-2027` (FULL: its catalog folder
+   `catalog/lake-2027/` is empty) and the restore drill. CronJobs are resumed only after every step succeeds; a
+   reconciliation failure aborts the resume. The old repository is no longer copied, GC'd or checked.
 5. Next morning: `silver-freshness` and `pipeline-freshness` quiet; gold_daily 02:40 made a release in the new
    repository; lake-sync 03:00 an incremental of `lake-2027`; lake-restore-drill 04:15 says
    `industrial-lake-2027: ... OK` (and lists `industrial-lake` as "not checked"). Sunday: the GC runs on the new one.
@@ -295,20 +319,27 @@ Drilled on the local cluster on 2026-12-09 (times and output in modbus ADR-021, 
 Storage keeps it 9 days; the new full of `lake-2027` comes on top. `storage_high` (lake copy above 12 GB) and
 `storage_total_high` (all above 15 GB) may fire: **expected**. Look at the numbers (`oci os bucket get --bucket-name
 platform-lake-backup --fields approximateSize`): below 20 GB in all nothing costs. If the total keeps rising towards
-19-20 GB, or the 2-day rule was overridden: once the drill passed on the new copy, delete the old copy now:
-`./scripts/lake-backup-prune.sh --copy lake --retired` (dry run, then `--apply`; ~1 request per object: may trip the
-requests alarm, expected). Otherwise they stop by themselves on day 10.
+19-20 GB, or the 2-day rule was overridden: the old copy still stops by itself on day 10 (lifecycle rule).
+`./scripts/lake-backup-prune.sh --copy lake --retired ...` only LISTS the candidates (dry run; `--apply` is refused —
+confused deputy, see "The lake copy cleans itself"), so freeing space sooner than day 10 is a deliberate manual OCI
+console operation outside this script, done only after the drill passed on the new copy. Otherwise they stop by
+themselves on day 10.
 
-**Going back.** Before `resume` (nothing written in the new one): `./scripts/lakefs-rotate.sh undo-read-only
-industrial-lake --apply`, `./scripts/restore-mode.sh off` (Argo CD re-applies git, still on the old name), then delete
-the empty new repository and bucket. After `resume`, data is being written in the new one: fix forward.
+**Going back.** Before `resume`, and only while every consumer still names the old repository and new main equals the
+recorded `rotation_new_head`: `./scripts/lakefs-rotate.sh undo-read-only industrial-lake --apply --env oracle`, then
+`./scripts/restore-mode.sh off` (Argo CD re-applies git, still on the old name), then delete the new repository and
+bucket. Once `resume` starts it is recorded in metadata and undo is refused, even if resume later fails: fix forward.
 
-**After 30 days (around 31-1).** `./scripts/lakefs-rotate.sh delete-old industrial-lake` (dry run): it refuses before
+**After 30 days (around 31-1).** `./scripts/lakefs-rotate.sh delete-old industrial-lake --env oracle` (dry run): it refuses before
 `delete_not_before`, if lake.env does not name the repository it was rotated to, without 25 releases and a
 LATEST_STABLE in the new one, without a successful restore drill of the new one in the kept Jobs, or if the
-reconciliation fails. Then `--apply` and type the old name: deletes the lakeFS repository and the bucket `lake`. Then
+reconciliation fails. Then `--apply` and type the old name: deletes the lakeFS repository and the bucket `lake`.
+Bucket absence is verified through the structured S3 API, not trusted from the delete command's exit code. Then
 `./scripts/seaweedfs-lake-reader.sh` (only the current bucket) + `--apply`. The pg dumps shrink (fewer commits).
-Next: 1-1-2028, `industrial-lake-2028` in `lake-2028`.
+If the repository was deleted but bucket removal failed, repeat ONLY the bucket step after the same checks:
+`./scripts/lakefs-rotate.sh delete-old industrial-lake industrial-lake-2027 lake --bucket-only --env oracle`
+(dry run, then `--apply`). This requires the rotation evidence recorded in the new repository; older rotations without
+it are refused rather than guessing. Next: 1-1-2028, `industrial-lake-2028` in `lake-2028`.
 
 ## CPU and memory headroom (2 OCPU, 12 GB)
 The kubelet reserves 250m CPU and 768Mi for k3s and the OS (`kubelet.conf.d/98-reserved.conf`, bootstrap-vm.sh):

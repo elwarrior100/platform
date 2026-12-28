@@ -2,7 +2,7 @@
 # nightly dumps grew without limit towards the 20 GB of free Object Storage. Every day at 02:00 (before the 02:30 dump):
 #   - events of batches already EXPORTED to bronze and older than 7 days are deleted (they live on in bronze, 15 days,
 #     and in the lake copy);
-#   - events of REJECTED batches are kept 30 days, for the post-mortem, then deleted;
+#   - events of REJECTED or QUARANTINED batches are kept 30 days, for the post-mortem, then deleted;
 #   - batches left with no events are deleted. Pending batches are never touched.
 #   - the NEWEST event of every sensor (source + OPC UA node) is always kept, whatever its age (2026-11-17 audit): a
 #     static node (Connected, alarm, state) keeps its old source timestamp, so after a collector reconnect OPC UA resends
@@ -49,11 +49,11 @@ spec:
                      AND e.ingest_ts < (extract(epoch from now() - interval '7 days') * 1000000)::bigint
                      AND e.seq NOT IN (SELECT seq FROM keep);
                   DELETE FROM events e USING batches b
-                   WHERE e.batch_id = b.batch_id AND b.state = 'rejected'
+                   WHERE e.batch_id = b.batch_id AND b.state IN ('rejected', 'quarantined')
                      AND e.ingest_ts < (extract(epoch from now() - interval '30 days') * 1000000)::bigint
                      AND e.seq NOT IN (SELECT seq FROM keep);
                   DELETE FROM batches b
-                   WHERE b.state IN ('exported', 'rejected')
+                   WHERE b.state IN ('exported', 'rejected', 'quarantined')
                      AND NOT EXISTS (SELECT 1 FROM events e WHERE e.batch_id = b.batch_id);
                   \echo events after:
                   SELECT count(*) FROM events;

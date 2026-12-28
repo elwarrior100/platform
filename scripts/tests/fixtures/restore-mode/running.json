@@ -1,0 +1,25 @@
+{
+  "nodeName": "fake-node",
+  "applications": {
+    "root": {"automated": true, "sync": "Synced", "health": "Healthy"},
+    "ingest": {"automated": true, "sync": "Synced", "health": "Healthy"}
+  },
+  "applicationsets": {
+    "projects": {"automated": true, "resourcesUpToDate": "True", "errorOccurred": null}
+  },
+  "deployments": {
+    "ingest/writer": {"replicas": 1, "statusReplicas": 1},
+    "airflow/airflow-scheduler": {"replicas": 1, "statusReplicas": 1}
+  },
+  "cronjobs": {
+    "ingest/spool-retention": {"suspend": false},
+    "data/lakefs-gc": {"suspend": false},
+    "openmetadata/openmetadata-window": {"suspend": false},
+    "mlflow/mlflow-window": {"suspend": false},
+    "backup/pg-backup": {"suspend": false},
+    "backup/lake-sync": {"suspend": false},
+    "ops/lake-restore-drill": {"suspend": false}
+  },
+  "jobs": [],
+  "pods": []
+}

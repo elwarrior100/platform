@@ -1,10 +1,10 @@
-# Proves a FRESH cluster can be bootstrapped exactly as README.md says (the 6th review found it could not: the root
-# application's project was only created by the root application itself). For BOTH environments, on a throw-away
-# kind cluster: install-argocd.sh, then that environment's root application pointed at the commit under test; passes
-# when root syncs, every application of envs/<env>/apps exists, and none has an InvalidSpecError (a wrong project,
-# destination or permission) or a ComparisonError (manifests that do not generate). Every child application is pinned
-# to the commit too (kustomize patches on the root application), so the whole tree is tested, not a branch. It does not wait for workloads to become healthy (no vault, no data here): it tests the
-# bootstrap order and the app-of-apps. Runs when that path changes, weekly, and by hand.
+# Proves app-of-apps order and manifest generation on a throw-away kind cluster for BOTH environments at the exact
+# SHA. It is NOT a restore drill and NOT evidence that the empty-cluster Oracle rebuild (blocked in README/runbook)
+# is safe. install-argocd.sh runs first, then the environment's root application pointed at the commit under test;
+# passes when root syncs, every application of envs/<env>/apps exists, and none has an InvalidSpecError (a wrong
+# project, destination or permission) or a ComparisonError (manifests that do not generate). Every child application
+# is pinned to the commit too (kustomize patches on the root application), so the whole tree is tested, not a branch.
+# It does not wait for workloads to become healthy (no vault, no data here). Runs on path changes, weekly, and by hand.
 name: bootstrap
 
 on:

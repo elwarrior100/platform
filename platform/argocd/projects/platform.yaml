@@ -31,7 +31,7 @@ spec:
     - {server: https://kubernetes.default.svc, namespace: mlflow}     # ML experiment tracking (modbus ADR-027, D3)
     - {server: https://kubernetes.default.svc, namespace: despesas}   # network policies and secrets of the project despesas
     - {server: https://kubernetes.default.svc, namespace: dashboard}  # network policies of the project industrial-ui
-    - {server: https://kubernetes.default.svc, namespace: kube-system}   # chart resources the operators install there
+    - {server: https://kubernetes.default.svc, namespace: kube-system}   # trusted operators only; NOT a boundary against platform-repo writers
     - {server: https://kubernetes.default.svc, namespace: ""}     # cluster-scoped resources (CRDs, namespaces, policies)
   clusterResourceWhitelist:              # exactly the cluster-wide kinds the platform installs, nothing else
     - {group: "", kind: Namespace}

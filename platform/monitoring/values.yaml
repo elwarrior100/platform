@@ -5,6 +5,19 @@
 # moved, a digest cannot. On a chart upgrade, update the digests too (helm template ... | grep image: shows them).
 crds:
   enabled: true
+# The node-exporter network-namespace collectors are disabled below (no hostNetwork/IMDS exception). Disable the
+# alerts that would otherwise be permanently inactive; default network dashboard panels remain intentionally empty.
+defaultRules:
+  rules:
+    network: false
+    # These two default groups mix network recording rules with CPU/memory/disk records and cannot be filtered
+    # per rule. They are replaced below by the same non-network records, so only the disabled collectors lose data.
+    nodeExporterRecording: false
+    kubePrometheusNodeRecording: false
+  disabled:
+    NodeNetworkReceiveErrs: true
+    NodeNetworkTransmitErrs: true
+    NodeHighNumberConntrackEntriesUsed: true
 alertmanager:
   enabled: false                 # no mail account yet: external alerting is done by OCI alarms
 grafana:
@@ -79,6 +92,12 @@ grafana:
 prometheus:
   prometheusSpec:
     scrapeInterval: 60s
+    # S5: node-exporter lives in kube-system (restricted RBAC), not in the shared monitoring namespace.
+    # Keep discovering the other ServiceMonitors/PodMonitors in monitoring as well.
+    serviceMonitorNamespaceSelector:
+      matchNames: [monitoring, kube-system]
+    podMonitorNamespaceSelector:
+      matchNames: [monitoring, kube-system]
     retention: 2d                  # 3d -> 2d (2026-11-15): Grafana is for the last hours; history lives in OCI alarms
     retentionSize: 1500MB
     resources:
@@ -112,8 +131,31 @@ kube-state-metrics:
   image:
     sha: sha256:42cfe3723a5f058171c627537fb57a3ea0f26e4380fa18555a95cb1a1b4cfc5b
 prometheus-node-exporter:
-  hostNetwork: false             # the admission policies forbid hostNetwork and hostPID outside kube-system;
-  hostPID: false                 # host CPU, memory, disk and network metrics still come from /proc and /sys
+  # S5: label + ServiceAccount are forgeable by anyone allowed to create pods in monitoring. The exporter needs
+  # hostPath /proc, /sys and /, so it belongs in kube-system, where direct pod creation is restricted.
+  # This is NOT a boundary against platform-repo/Argo writers: they already deploy cluster-scoped RBAC and are fully trusted.
+  # The admission policy has no monitoring exception anymore; Prometheus selectors above include both namespaces.
+  namespaceOverride: kube-system
+  hostNetwork: false             # do not bypass NetworkPolicies/the IMDS boundary just for network metrics
+  hostPID: false                 # CPU, memory and disk come from /proc and /sys
+  # These collectors would report the POD network namespace, not the host. Disable them explicitly rather than
+  # enabling hostNetwork; node_network_*/ARP/conntrack/TCP host metrics are intentionally not claimed. Default
+  # node dashboards still render, but their network panels have no host data and are not health evidence.
+  # Family evidence (node_exporter v1.12.1 source, collector/*.go): netdev and netclass BOTH expose node_network_*
+  # (netclass subsystem is "network" — there is no node_netclass_ family), ethtool exposes node_ethtool_* (plus
+  # node_network_supported_port_info), netstat node_netstat_*, arp node_arp_entries, conntrack node_nf_conntrack_*,
+  # tcpstat node_tcp_connection_states (subsystem "tcp" — not node_tcpstat_). scripts/tests/monitoring_isolation.py
+  # asserts no rendered rule references any of them.
+  extraArgs:
+    - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|run/containerd/.+|var/lib/docker/.+|var/lib/kubelet/.+)($|/)
+    - --collector.filesystem.fs-types-exclude=^(autofs|binfmt_misc|bpf|cgroup2?|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tracefs|erofs)$
+    - --no-collector.arp
+    - --no-collector.conntrack
+    - --no-collector.netdev
+    - --no-collector.netstat
+    - --no-collector.netclass
+    - --no-collector.ethtool
+    - --no-collector.tcpstat
   resources:
     requests: {cpu: 10m, memory: 24Mi}
     limits: {memory: 64Mi}
@@ -161,6 +203,79 @@ kubelet:
 # Grafana's sidecars read dashboards/datasources from configmaps (labelled grafana_dashboard / grafana_datasource) in
 # any namespace; nothing else (see grafana.rbac above).
 extraManifests:
+  # Non-network records copied from chart 93.3.0 after disabling the two mixed default groups above. Revalidate
+  # this list on every chart upgrade; the monitoring isolation test proves that none uses a disabled collector.
+  - apiVersion: monitoring.coreos.com/v1
+    kind: PrometheusRule
+    metadata:
+      name: monitoring-node-recording-without-disabled-network
+      namespace: monitoring
+      labels:
+        app: kube-prometheus-stack
+        release: monitoring               # required by prometheusSpec.ruleSelector
+    spec:
+      groups:
+        - name: kube-prometheus-node-recording.rules
+          rules:
+            - record: instance:node_cpu:rate:sum
+              expr: |-
+                sum(rate(node_cpu_seconds_total{mode!="idle",mode!="iowait",mode!="steal"}[3m])) BY (instance)
+            - record: instance:node_cpu:ratio
+              expr: |-
+                sum(rate(node_cpu_seconds_total{mode!="idle",mode!="iowait",mode!="steal"}[5m])) WITHOUT (cpu, mode) / ON (instance) GROUP_LEFT() count(sum(node_cpu_seconds_total) BY (instance, cpu)) BY (instance)
+            - record: cluster:node_cpu:sum_rate5m
+              expr: |-
+                sum(rate(node_cpu_seconds_total{mode!="idle",mode!="iowait",mode!="steal"}[5m]))
+            - record: cluster:node_cpu:ratio
+              expr: |-
+                cluster:node_cpu:sum_rate5m / count(sum(node_cpu_seconds_total) BY (instance, cpu))
+        - name: node-exporter.rules
+          rules:
+            - record: instance:node_num_cpu:sum
+              expr: |-
+                count without (cpu, mode) (
+                  node_cpu_seconds_total{job="node-exporter",mode="idle"}
+                )
+            - record: instance:node_cpu_utilisation:rate5m
+              expr: |-
+                1 - avg without (cpu) (
+                  sum without (mode) (rate(node_cpu_seconds_total{job="node-exporter", mode=~"idle|iowait|steal"}[5m]))
+                )
+            - record: instance:node_load1_per_cpu:ratio
+              expr: |-
+                (
+                  node_load1{job="node-exporter"}
+                /
+                  instance:node_num_cpu:sum{job="node-exporter"}
+                )
+            - record: instance:node_memory_utilisation:ratio
+              expr: |-
+                1 - (
+                  (
+                    node_memory_MemAvailable_bytes{job="node-exporter"}
+                    or
+                    (
+                      node_memory_Buffers_bytes{job="node-exporter"}
+                      +
+                      node_memory_Cached_bytes{job="node-exporter"}
+                      +
+                      node_memory_MemFree_bytes{job="node-exporter"}
+                      +
+                      node_memory_Slab_bytes{job="node-exporter"}
+                    )
+                  )
+                /
+                  node_memory_MemTotal_bytes{job="node-exporter"}
+                )
+            - record: instance:node_vmstat_pgmajfault:rate5m
+              expr: |-
+                rate(node_vmstat_pgmajfault{job="node-exporter"}[5m])
+            - record: instance_device:node_disk_io_time_seconds:rate5m
+              expr: |-
+                rate(node_disk_io_time_seconds_total{job="node-exporter", device=~"(/dev/)?(mmcblk.p.+|nvme.+|rbd.+|sd.+|vd.+|xvd.+|dm-.+|md.+|dasd.+)"}[5m])
+            - record: instance_device:node_disk_io_time_weighted_seconds:rate5m
+              expr: |-
+                rate(node_disk_io_time_weighted_seconds_total{job="node-exporter", device=~"(/dev/)?(mmcblk.p.+|nvme.+|rbd.+|sd.+|vd.+|xvd.+|dm-.+|md.+|dasd.+)"}[5m])
   - apiVersion: rbac.authorization.k8s.io/v1
     kind: ClusterRole
     metadata:

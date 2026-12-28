@@ -49,8 +49,10 @@ spec:
                       raise SystemExit("Prometheus unreachable")
                   q = '100*(1-node_filesystem_avail_bytes{mountpoint="/"}/node_filesystem_size_bytes{mountpoint="/"})'
                   pct = round(max(float(x["value"][1]) for x in get("query?" + urllib.parse.urlencode({"query": q}))["result"]), 1)
-                  # Prometheus alert rules (220, kube-prometheus) have no Alertmanager here: count the firing warning and
-                  # critical ones, so an OCI alarm reaches the inbox (a failed Job, a crash loop, a full PVC...). Left out:
+                  # Prometheus alert rules (kube-prometheus) have no Alertmanager here: count the firing warning and
+                  # critical ones, so an OCI alarm reaches the inbox (a failed Job, a crash loop, a full PVC...). Network
+                  # interface alerts/recording rules are intentionally disabled or replaced with non-network-only rules;
+                  # this counter does not prove their absence or the health of host networks. Left out:
                   # Watchdog (always firing by design) and the two about the absent Alertmanager.
                   ignore = {"Watchdog", "InfoInhibitor", "PrometheusNotConnectedToAlertmanagers", "PrometheusErrorSendingAlertsToAnyAlertmanager"}
                   firing = [a["labels"] for a in get("alerts")["alerts"] if a["state"] == "firing"
