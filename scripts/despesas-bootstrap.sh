@@ -63,7 +63,10 @@ src_f, cur_f, comp, vault, key, name, sid, out, mode = sys.argv[1:]
 src = json.loads(base64.b64decode(open(src_f).read()))
 want = {k: src[k] for k in ("app-db-url", "storage-url", "aws-access-key-id", "aws-secret-access-key", "aws-endpoint-url", "aws-region")}
 cur = open(cur_f).read().strip()
-if cur and json.loads(base64.b64decode(cur)) == want:
+cur_json = json.loads(base64.b64decode(cur)) if cur else {}
+if "twelve-data-key" in cur_json:      # quote API key (ADR-017): PRESERVED from the tasks secret itself — it is
+    want["twelve-data-key"] = cur_json["twelve-data-key"]   # written only there (despesas-twelve-data-key.sh); never dropped here
+if cur and cur_json == want:
     print(f"vault: {name} already up to date"); sys.exit(0)
 content = base64.b64encode(json.dumps(want).encode()).decode()
 body = ({"secretId": sid, "secretContentContent": content} if sid else
