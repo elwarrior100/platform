@@ -192,7 +192,14 @@ def main():
     assert len(prometheus) == 1
     spec = prometheus[0]["spec"]
     for field in ("serviceMonitorNamespaceSelector", "podMonitorNamespaceSelector"):
-        assert set(spec[field]["matchNames"]) == {"monitoring", "kube-system"}, (field, spec.get(field))
+        selector = spec[field]
+        expressions = selector.get("matchExpressions", [])
+        assert len(expressions) == 1, (field, selector)
+        expression = expressions[0]
+        assert expression["key"] == "kubernetes.io/metadata.name", (field, selector)
+        assert expression["operator"] == "In", (field, selector)
+        assert set(expression["values"]) == {"monitoring", "kube-system"}, (field, selector)
+        assert "matchNames" not in selector, (field, selector)
 
     # The rest of monitoring must be compatible with baseline PSS; no privileged/host namespace/hostPath exception.
     issues = []

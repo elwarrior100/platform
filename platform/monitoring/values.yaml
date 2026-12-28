@@ -94,10 +94,17 @@ prometheus:
     scrapeInterval: 60s
     # S5: node-exporter lives in kube-system (restricted RBAC), not in the shared monitoring namespace.
     # Keep discovering the other ServiceMonitors/PodMonitors in monitoring as well.
+    # Prometheus uses a standard LabelSelector here (matchNames is not in this CRD schema).
     serviceMonitorNamespaceSelector:
-      matchNames: [monitoring, kube-system]
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values: [monitoring, kube-system]
     podMonitorNamespaceSelector:
-      matchNames: [monitoring, kube-system]
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values: [monitoring, kube-system]
     retention: 2d                  # 3d -> 2d (2026-11-15): Grafana is for the last hours; history lives in OCI alarms
     retentionSize: 1500MB
     resources:

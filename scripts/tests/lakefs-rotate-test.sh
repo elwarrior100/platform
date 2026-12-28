@@ -763,7 +763,7 @@ assert_log_lacks "writable"
 : > "$FAKE_LOG"
 set +e
 OUTPUT=$(PATH="$TMP/bin:$PATH" FAKE_LOG="$FAKE_LOG" FAKE_SCENARIO=safe LAKEFS_ROTATE_ENV=local KUBECONFIG="$TMP/config" \
-  bash -c 'source "$1"; connect >/dev/null 2>&1; api_code "/repositories/old" >/dev/null; stat -f "%Lp" "$CURL_CONFIG"; grep -c SENTINEL "$CURL_CONFIG"' \
+  bash -c 'source "$1"; connect >/dev/null 2>&1; api_code "/repositories/old" >/dev/null; mode=$(stat -c "%a" "$CURL_CONFIG" 2>/dev/null || stat -f "%Lp" "$CURL_CONFIG"); printf "%s\n" "$mode"; grep -c SENTINEL "$CURL_CONFIG"' \
   "$ROOT/scripts/lakefs-rotate.sh" "$TMP/rotate-lib.sh" 2>&1)
 RC=$?
 set -e
