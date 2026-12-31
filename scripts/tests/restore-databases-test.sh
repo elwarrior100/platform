@@ -58,16 +58,33 @@ SECRETS = {
     ("airflow", "airflow-metadata", "connection"):
         "postgresql://airflow:DEPLOY-airflow-pw@postgres.data:5432/airflow",
     ("openmetadata", "openmetadata-db", "password"): "DEPLOY-om-pw",
+    ("mlflow", "mlflow", "DB_PASSWORD"): "DEPLOY-mlflow-pw",
 }
 
 if args[:2] == ["get", "nodes"]:
     print("fake-node")
     raise SystemExit(0)
 
+if "get" in args and ("application" in args or "deployment" in args):
+    i = args.index("get")
+    resource = args[i + 1]
+    name = args[i + 2] if i + 2 < len(args) else ""
+    if name != "mlflow":
+        raise SystemExit(1)
+    mode = os.environ.get("FAKE_MLFLOW", "app")
+    if mode == "error":
+        raise SystemExit(1)
+    if mode == "both" or (mode == "app" and resource == "application") \
+            or (mode == "deployment" and resource == "deployment"):
+        print("mlflow")
+    raise SystemExit(0)
+
 if "get" in args and "secret" in args:
     i = args.index("get")
     ns = args[args.index("-n") + 1] if "-n" in args else ""
     name = args[i + 2] if i + 2 < len(args) else ""
+    if (ns, name) == ("mlflow", "mlflow") and os.environ.get("FAKE_MLFLOW_SECRET") == "missing":
+        raise SystemExit(1)
     key = ""
     for a in args:
         if a.startswith("jsonpath={.data."):
@@ -77,6 +94,11 @@ if "get" in args and "secret" in args:
     raise SystemExit(0)
 
 if "exec" in args:
+    # Regression guard for the MLflow REVOKE: never let a test hang reading an inherited operator TTY.
+    # Piped stdin (tar/ensure_pg_role) and explicit </dev/null are both non-TTY and remain valid.
+    if "-i" in args and os.isatty(0):
+        print("TEST REFUSAL: kubectl exec -i inherited a TTY; pipe stdin or use </dev/null", file=sys.stderr)
+        raise SystemExit(1)
     stdin = sys.stdin.buffer.read() if "-i" in args else b""
     if stdin:
         tf = None
@@ -113,6 +135,13 @@ raise SystemExit(1)
 PY
 chmod +x "$TMP/bin/kubectl"
 
+# Keep wait_secret retries fast in behavioral refusal tests; the real helper still performs all 36 probes.
+cat > "$TMP/bin/sleep" <<'SH'
+#!/bin/sh
+exit 0
+SH
+chmod +x "$TMP/bin/sleep"
+
 # dump folder: the fixture globals.sql + one dummy dump per database
 cp "$FIXTURES/globals.sql" "$TMP/dump/globals.sql"
 printf 'dummy dump\n' > "$TMP/dump/ingest.dump"
@@ -121,7 +150,8 @@ printf 'dummy dump\n' > "$TMP/dump/serving.dump"
 run_restore() { # [args...]: run the sandboxed script with the fake kubectl; captures OUTPUT/RC
   set +e
   OUTPUT=$(PATH="$TMP/bin:$PATH" KUBECONFIG="$TMP/config" FAKE_LOG="$FAKE_LOG" FAKE_POD="$FAKE_POD" \
-    FAKE_CHECK_FAIL="${FAKE_CHECK_FAIL:-}" SKIP="${SKIP:-}" \
+    FAKE_CHECK_FAIL="${FAKE_CHECK_FAIL:-}" FAKE_MLFLOW="${FAKE_MLFLOW:-app}" \
+    FAKE_MLFLOW_SECRET="${FAKE_MLFLOW_SECRET:-}" SKIP="${SKIP:-}" \
     "$SB/restore-databases.sh" "$@" 2>&1)
   RC=$?
   set -e
@@ -199,14 +229,61 @@ ing_line=$(grep -nF "BOOTSTRAP bootstrap-postgres-ingest.sh" "$FAKE_LOG" | head 
 [ -n "$drop_line" ] && [ -n "$ing_line" ] && [ "$ing_line" -gt "$drop_line" ] || {
   echo "bootstraps did not run after the database restores" >&2; exit 1; }
 
-# 9. the ensure_pg_role calls of install-airflow.sh / install-openmetadata.sh ran with the DESTINATION passwords
+# 9. the ensure_pg_role calls of Airflow/OpenMetadata and the Postgres-only MLflow step ran with DESTINATION passwords
 assert_log "get secret airflow-metadata"
 assert_log "get secret openmetadata-db"
+assert_log "get secret mlflow"
 assert_log "ALTER ROLE airflow LOGIN PASSWORD"
 assert_log "ALTER ROLE openmetadata LOGIN PASSWORD"
+assert_log "ALTER ROLE mlflow LOGIN PASSWORD"
+assert_log "REVOKE CONNECT, TEMPORARY ON DATABASE mlflow FROM PUBLIC"
 firsts=$(awk '/^STDIN-BEGIN/{getline; print}' "$FAKE_LOG" | sort | tr '\n' ' ')
-[ "$firsts" = "DEPLOY-airflow-pw DEPLOY-om-pw " ] || {
+[ "$firsts" = "DEPLOY-airflow-pw DEPLOY-mlflow-pw DEPLOY-om-pw " ] || {
   echo "ensure_pg_role did not receive the destination passwords, got: $firsts" >&2; exit 1; }
+
+# The MLflow Secret wait is a preflight: it must precede staging, role SQL and every DROP, not sit in step 3.
+mlflow_wait_line=$(grep -nE '^kubectl -n mlflow get secret mlflow$' "$FAKE_LOG" | head -1 | cut -d: -f1)
+tar_line=$(grep -nF 'TAR-into-pod:' "$FAKE_LOG" | head -1 | cut -d: -f1)
+first_drop_line=$(grep -nF 'DROP DATABASE' "$FAKE_LOG" | head -1 | cut -d: -f1)
+[ -n "$mlflow_wait_line" ] && [ -n "$tar_line" ] && [ -n "$first_drop_line" ] \
+  && [ "$mlflow_wait_line" -lt "$tar_line" ] && [ "$mlflow_wait_line" -lt "$first_drop_line" ] || {
+  echo "MLflow Secret wait did not happen before all restore mutations" >&2; exit 1; }
+
+# ---------------------------------------------------------------- MLflow is conditional on THIS environment
+: > "$FAKE_LOG"
+FAKE_MLFLOW=absent FAKE_MLFLOW_SECRET=missing run_restore "$TMP/dump"
+assert_rc 0
+assert_output "skipping the MLflow Postgres bootstrap"
+assert_no_log "get secret mlflow"
+assert_no_log "ALTER ROLE mlflow"
+assert_no_log "REVOKE CONNECT, TEMPORARY ON DATABASE mlflow"
+unset FAKE_MLFLOW FAKE_MLFLOW_SECRET
+
+: > "$FAKE_LOG"
+FAKE_MLFLOW=deployment run_restore "$TMP/dump"
+assert_rc 0
+assert_log "get secret mlflow"
+assert_log "ALTER ROLE mlflow LOGIN PASSWORD"
+unset FAKE_MLFLOW
+
+: > "$FAKE_LOG"
+FAKE_MLFLOW=app FAKE_MLFLOW_SECRET=missing run_restore "$TMP/dump"
+assert_rc 1
+assert_output "Secret mlflow/mlflow not found"
+assert_no_log "TAR-into-pod:"
+assert_no_log "PSQL-INPUT-BEGIN"
+assert_no_log "DROP DATABASE"
+assert_no_log "BOOTSTRAP"
+unset FAKE_MLFLOW_SECRET
+
+: > "$FAKE_LOG"
+FAKE_MLFLOW=error run_restore "$TMP/dump"
+assert_rc 1
+assert_output "cannot read the mlflow"
+assert_no_log "TAR-into-pod:"
+assert_no_log "PSQL-INPUT-BEGIN"
+assert_no_log "DROP DATABASE"
+unset FAKE_MLFLOW
 
 # ---------------------------------------------------------------- SKIP keeps working
 : > "$FAKE_LOG"

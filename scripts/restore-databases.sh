@@ -15,8 +15,8 @@
 # Existing roles are never touched by the filter → each database with
 # `DROP DATABASE … WITH (FORCE)` and `pg_restore --create` (the bootstrap scripts and lakeFS create some databases
 # before any restore, so they must go first) → the bootstrap scripts again (ingest, serving, despesas, plus the
-# ensure_pg_role calls of install-airflow.sh/install-openmetadata.sh): they set THIS environment's passwords and
-# LOGIN on the roles (a role the filter created bare stays NOLOGIN until its bootstrap runs; a role no bootstrap
+# ensure_pg_role calls of install-airflow.sh/install-openmetadata.sh and, when MLflow is enabled, its Postgres-only step): they set
+# THIS environment's passwords and LOGIN on the roles (a role the filter created bare stays NOLOGIN until its bootstrap runs; a role no bootstrap
 # covers stays NOLOGIN and needs an explicit bootstrap) and recreate the TimescaleDB extension and the `live`
 # schema, which the dumps exclude. Nothing is printed from the dumps.
 set -euo pipefail
@@ -41,6 +41,27 @@ for d in $DBS; do
   [[ "$d" =~ ^[A-Za-z0-9_]+$ ]] || { echo "refused: '$d' is not a plain database name" >&2; exit 1; }
   [ -f "$DIR/$d.dump" ] || { echo "no $d.dump in $DIR" >&2; exit 1; }
 done
+
+# MLflow is local-only until ADR-027 step 9. Detect whether it is enabled BEFORE any restore mutation: either the
+# Argo CD Application (including a paused bootstrap) or the Deployment makes the Postgres step mandatory. Only when
+# BOTH are absent do we skip it explicitly; an API error or unexpected answer refuses, never silently skips a required
+# role/password repair. This avoids creating a new Oracle vault grant merely to satisfy an unconditional wait.
+MLFLOW_ENABLED=false
+if ! mlflow_app=$(kubectl -n argocd get application mlflow --ignore-not-found -o jsonpath='{.metadata.name}'); then
+  echo "refused: cannot read the mlflow Application to decide whether its Postgres bootstrap is required" >&2; exit 1
+fi
+if ! mlflow_deployment=$(kubectl -n mlflow get deployment mlflow --ignore-not-found -o jsonpath='{.metadata.name}'); then
+  echo "refused: cannot read the mlflow Deployment to decide whether its Postgres bootstrap is required" >&2; exit 1
+fi
+case "$mlflow_app" in ''|mlflow) ;; *) echo "refused: unexpected mlflow Application response: $mlflow_app" >&2; exit 1 ;; esac
+case "$mlflow_deployment" in ''|mlflow) ;; *) echo "refused: unexpected mlflow Deployment response: $mlflow_deployment" >&2; exit 1 ;; esac
+if [ -n "$mlflow_app" ] || [ -n "$mlflow_deployment" ]; then MLFLOW_ENABLED=true; fi
+# Preflight the required Secret before staging files, creating roles or dropping any database. A late wait would
+# turn a missing vault/ExternalSecret into a partially completed restore; this read-only wait fails closed instead.
+if [ "$MLFLOW_ENABLED" = true ]; then
+  wait_secret mlflow mlflow
+fi
+
 echo "databases to restore: $(echo "$DBS" | tr '\n' ' ')"
 
 WORK="/tmp/restore-$(date +%s)"
@@ -216,4 +237,17 @@ wait_secret airflow airflow-metadata
 secret_value airflow airflow-metadata connection | url_password | ensure_pg_role airflow airflow
 wait_secret openmetadata openmetadata-db
 secret_value openmetadata openmetadata-db password | ensure_pg_role openmetadata openmetadata
+# Reproduce ONLY step 4 (Postgres) of mlflow-bootstrap.sh when MLflow is enabled in THIS environment. Do NOT call
+# --apply here: it would also create/annotate buckets and ExternalSecrets and restart SeaweedFS, outside a database
+# restore and needing separate authorization. If both Application and Deployment are absent, MLflow is not enabled
+# (currently Oracle) and there is no role/secret to repair; the skip is explicit, not a missing-secret success.
+# The required Secret was already waited for before any restore mutation.
+if [ "$MLFLOW_ENABLED" = true ]; then
+  secret_value mlflow mlflow DB_PASSWORD | ensure_pg_role mlflow mlflow
+  # psql -c needs no stdin: explicit EOF stops `kubectl exec -i` waiting on an operator TTY.
+  kubectl -n data exec -i postgres-0 -- psql -v ON_ERROR_STOP=1 -q -U postgres -d postgres \
+    -c 'REVOKE CONNECT, TEMPORARY ON DATABASE mlflow FROM PUBLIC' </dev/null >/dev/null
+else
+  echo "mlflow Application and Deployment are absent; skipping the MLflow Postgres bootstrap in this environment"
+fi
 echo "databases restored; next: the lake objects, then ./scripts/restore-mode.sh off"

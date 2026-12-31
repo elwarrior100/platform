@@ -6,7 +6,7 @@ metadata:
 data:
   10-lakefs.sh: |
     #!/bin/sh
-    set -e
+    set -eu
     psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres <<SQL
     CREATE ROLE lakefs LOGIN PASSWORD '${LAKEFS_DB_PASSWORD}';
     CREATE DATABASE lakefs OWNER lakefs;
