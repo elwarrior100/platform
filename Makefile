@@ -19,8 +19,11 @@ kustomize:
 	kubectl kustomize envs/oracle/apps > $(TMP)/oracle.yaml
 	kubectl kustomize envs/local/lake > $(TMP)/local-lake.yaml     # the lake name ConfigMaps (modbus ADR-021)
 	kubectl kustomize envs/oracle/lake > $(TMP)/oracle-lake.yaml
+	kubectl kustomize platform/k8s/bootstrap-paused/local > $(TMP)/bootstrap-local.yaml
+	kubectl kustomize platform/k8s/bootstrap-paused/oracle > $(TMP)/bootstrap-oracle.yaml
+	! grep -n '^[[:space:]]*automated:' $(TMP)/bootstrap-local.yaml $(TMP)/bootstrap-oracle.yaml
 	grep -c '^kind:' $(TMP)/local.yaml $(TMP)/oracle.yaml
-	@echo "kustomize: both environments render (apps + lake)"
+	@echo "kustomize: both environments render (apps + lake); paused bootstrap has no automated sync"
 
 kubeconform: kustomize
 	kubeconform -strict -summary -ignore-missing-schemas -ignore-filename-pattern 'superset/assets/' \
@@ -28,7 +31,8 @@ kubeconform: kustomize
 		-schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
 		platform/k8s projects platform/argocd/apps platform/argocd/projects \
 		envs/local/secret-store envs/oracle/secret-store envs/oracle/backup envs/oracle/ops envs/oracle/lakefs-gc \
-		envs/local/ingress envs/oracle/ingress $(TMP)/local.yaml $(TMP)/oracle.yaml $(TMP)/local-lake.yaml $(TMP)/oracle-lake.yaml
+		envs/local/ingress envs/oracle/ingress $(TMP)/local.yaml $(TMP)/oracle.yaml $(TMP)/local-lake.yaml $(TMP)/oracle-lake.yaml \
+		$(TMP)/bootstrap-local.yaml $(TMP)/bootstrap-oracle.yaml
 
 terraform:
 	cd terraform/oracle && terraform fmt -check -recursive \
@@ -62,10 +66,16 @@ ci-extra:
 	trivy config --quiet --exit-code 0 --severity HIGH --skip-dirs .github,docs,scripts . | grep -E '^│ .* [1-9][0-9]* +│$$' || true
 
 test-scripts:
+	./scripts/tests/bootstrap-empty-cluster-paused-test.sh
+	./scripts/tests/postgres-init-test.sh
 	./scripts/tests/restore-mode-test.sh
 	./scripts/tests/restore-databases-test.sh
 	./scripts/tests/restore-databases-pg-test.sh
+	python3 scripts/tests/bootstrap-tty-test.py
 	./scripts/tests/lakefs-rotate-test.sh
+	python3 scripts/tests/lakefs-rotate-security-test.py
+	python3 scripts/tests/lakefs-repo-test.py
+	python3 scripts/tests/lakefs-repo-portforward-test.py
 	./scripts/tests/promote-oracle-test.sh
 	./scripts/tests/spool-retention-test.sh
 	python3 scripts/tests/lake-prune-test.py

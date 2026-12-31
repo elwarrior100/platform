@@ -72,6 +72,9 @@ jobs:
           kubectl kustomize envs/oracle/apps > /tmp/oracle.yaml
           kubectl kustomize envs/local/lake > /tmp/local-lake.yaml     # the lake name ConfigMaps (modbus ADR-021)
           kubectl kustomize envs/oracle/lake > /tmp/oracle-lake.yaml
+          kubectl kustomize platform/k8s/bootstrap-paused/local > /tmp/bootstrap-local.yaml
+          kubectl kustomize platform/k8s/bootstrap-paused/oracle > /tmp/bootstrap-oracle.yaml
+          ! grep -n '^[[:space:]]*automated:' /tmp/bootstrap-local.yaml /tmp/bootstrap-oracle.yaml
           grep -c '^kind:' /tmp/local.yaml /tmp/oracle.yaml
       - name: manifests (kubeconform)
         run: |
@@ -80,7 +83,8 @@ jobs:
             -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
             platform/k8s projects platform/argocd/apps platform/argocd/projects \
             envs/local/secret-store envs/oracle/secret-store envs/oracle/backup envs/oracle/ops envs/oracle/lakefs-gc \
-            envs/local/ingress envs/oracle/ingress /tmp/local.yaml /tmp/oracle.yaml /tmp/local-lake.yaml /tmp/oracle-lake.yaml
+            envs/local/ingress envs/oracle/ingress /tmp/local.yaml /tmp/oracle.yaml /tmp/local-lake.yaml /tmp/oracle-lake.yaml \
+            /tmp/bootstrap-local.yaml /tmp/bootstrap-oracle.yaml
       - name: superset assets (no password in git; modbus ADR-026 C1)
         run: |
           # every database exported to platform/k8s/superset/assets must have its password masked (the import Job
@@ -103,10 +107,16 @@ jobs:
           trivy config --quiet --exit-code 0 --severity HIGH --skip-dirs .github,docs,scripts . | grep -E '^│ .* [1-9][0-9]* +│$' || true
       - name: restore/rotate/prune behavior (fake kubectl/OCI; no cluster or cloud account)
         run: |
+          ./scripts/tests/bootstrap-empty-cluster-paused-test.sh
+          ./scripts/tests/postgres-init-test.sh
           ./scripts/tests/restore-mode-test.sh
           ./scripts/tests/restore-databases-test.sh
           ./scripts/tests/restore-databases-pg-test.sh
+          python3 scripts/tests/bootstrap-tty-test.py
           ./scripts/tests/lakefs-rotate-test.sh
+          python3 scripts/tests/lakefs-rotate-security-test.py
+          python3 scripts/tests/lakefs-repo-test.py
+          python3 scripts/tests/lakefs-repo-portforward-test.py
           ./scripts/tests/promote-oracle-test.sh
           ./scripts/tests/spool-retention-test.sh
           python3 scripts/tests/lake-prune-test.py
