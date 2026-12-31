@@ -131,7 +131,8 @@ echo "SeaweedFS restarted with the despesas identity"
 
 # 4. Postgres: the database and the roles; closed to PUBLIC like the others
 "$(dirname "$0")/bootstrap-postgres-despesas.sh"
+# psql -c needs no stdin: explicit EOF stops `kubectl exec -i` waiting on an operator TTY.
 kubectl -n data exec -i postgres-0 -- psql -v ON_ERROR_STOP=1 -q -U postgres -d postgres \
   -c 'REVOKE CONNECT, TEMPORARY ON DATABASE despesas FROM PUBLIC' \
-  -c 'GRANT CONNECT ON DATABASE despesas TO despesas_owner, despesas_app' >/dev/null
+  -c 'GRANT CONNECT ON DATABASE despesas TO despesas_owner, despesas_app' </dev/null >/dev/null
 echo "database despesas ready (closed to PUBLIC)"

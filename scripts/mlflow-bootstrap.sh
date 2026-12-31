@@ -97,6 +97,7 @@ echo "SeaweedFS restarted with the mlflow identity"
 # 4. Postgres
 wait_secret mlflow mlflow
 secret_value mlflow mlflow DB_PASSWORD | ensure_pg_role mlflow mlflow
+# psql -c needs no stdin: explicit EOF stops `kubectl exec -i` waiting on an operator TTY.
 kubectl -n data exec -i postgres-0 -- psql -v ON_ERROR_STOP=1 -q -U postgres -d postgres \
-  -c 'REVOKE CONNECT, TEMPORARY ON DATABASE mlflow FROM PUBLIC' >/dev/null
+  -c 'REVOKE CONNECT, TEMPORARY ON DATABASE mlflow FROM PUBLIC' </dev/null >/dev/null
 echo "database and role mlflow ready (closed to PUBLIC)"
