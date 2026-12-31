@@ -73,8 +73,9 @@ Every script defaults to the LOCAL cluster: export `KUBECONFIG=~/.kube/oracle.ya
    them in Airflow; delete a leftover `silver-<dt>-<hh>` branch first). Then reconcile (project: `tests/phase3/run.sh`).
 
 ## The VM is lost entirely (rebuild from git + Terraform + backups)
-**Blocked on 2026-12-27: do not execute steps 1–3 or create a replacement VM until the paused bootstrap in step 4
- exists and has a successful drill.** The steps are kept as operational context, not as an approved runbook.
+**Blocked on 2026-12-28: the paused bootstrap exists and passed independent offline review, but has NOT had an
+ authorized real drill. Do not execute steps 1–3 or create a replacement VM until that drill succeeds.** The steps
+ are kept as operational context, not as an approved runbook.
 Order matters; every step is from the repositories, the vault and Object Storage. Nothing on the old disk is needed.
 1. `cd terraform/oracle && terraform apply`: a new VM (new OCID; the dynamic group, its policies and the alarms
    follow it). It has no open port (network.tf), so the first login is through the OCI console: instance, "Console
@@ -86,17 +87,26 @@ Order matters; every step is from the repositories, the vault and Object Storage
    `envs/oracle/ingress/ingresses.yaml`, `envs/oracle/apps/ingress.yaml`, `scripts/ui.sh` and this runbook (grep for it).
 3. From the Mac: `./envs/oracle/bootstrap-vm.sh` (kubelet settings, swap, k3s, Tailscale Services), then
    `export KUBECONFIG=~/.kube/oracle.yaml` for EVERY step below (the scripts default to the local cluster).
-4. **STOP — automated rebuild on an empty cluster is blocked (2026-12-27 review).** Do NOT run the old sequence
+4. **STOP — automated rebuild on an empty cluster remains blocked (2026-12-28 review).** Do NOT run the old sequence
    `install-argocd.sh` → `kubectl apply -f envs/oracle/root-app.yaml` → `wait-secrets.sh` → `restore-mode.sh on`.
    The root Application has automated prune/selfHeal and can create writer/Airflow Applications before `on` pauses
-   them. A safe rebuild needs a paused bootstrap that creates root/Applications/ApplicationSets without automated
-   sync AND provisions Postgres/ESO without starting writers; that procedure does not yet exist or have a real drill.
+   them. `scripts/bootstrap-empty-cluster-paused.sh` and `platform/k8s/bootstrap-paused/{local,oracle}` now implement
+   the paused alternative (dry-run by default), with 53 offline scenarios and independent review; see
+   `docs/bootstrap-paused-design.md`. This is NOT drill evidence: Argo CD/ApplicationSet runtime behavior, adoption
+   after `off`, SeaweedFS/lakeFS bring-up and system-namespace assumptions still require an authorized drill on a
+   disposable cluster (never the Oracle production VM). Until that drill and an updated approval, no empty-cluster
+   rebuild is authorized.
 5. **Existing cluster only:** run `./scripts/restore-mode.sh on` and require `./scripts/restore-mode.sh check` to
    pass before any restore. Download the newest COMPLETE dump set (`_COMPLETE`) from `platform-backups` into a folder,
    then `./scripts/restore-databases.sh <folder>`. The globals filter emits ONLY locally generated `DO … CREATE ROLE`
    blocks for validated plain names; every other source statement (ALTER/SET/GRANT/DO and all psql meta-commands)
-   is dropped. Covered roles get LOGIN and the target password from the bootstraps; a missing role not covered by a
-   bootstrap stays NOLOGIN and needs an explicit target bootstrap/GRANT. Each database is dropped `WITH (FORCE)` and
+   is dropped. Covered roles get LOGIN and the target password from the bootstraps. MLflow is detected BEFORE any
+   mutation: an Application or Deployment named `mlflow` makes `wait_secret mlflow mlflow` mandatory immediately
+   (before staging, roles or DROP), followed later only by its Postgres `ensure_pg_role` + `REVOKE ... FROM PUBLIC`;
+   when both are absent (current Oracle), the step is skipped explicitly. An API error, unexpected response or
+   missing required secret refuses before any restore mutation. The restore never calls `mlflow-bootstrap.sh --apply`
+   (which would restart SeaweedFS). A missing role not covered by a bootstrap stays NOLOGIN and needs an explicit
+   target bootstrap/GRANT. Each database is dropped `WITH (FORCE)` and
    recreated by `pg_restore --create`. Restore the lake objects (section "Restore the lake"), then run
    `./scripts/restore-mode.sh off` and check every alarm returns to OK.
    **restore-mode semantics (2026-12-27 hardening).** `on` records the CronJobs it suspends in
@@ -270,9 +280,74 @@ Why: lakeFS keeps every commit's metadata forever and the Sunday GC reads every 
 without limit (~1.8 GB of metadata a year, the GC towards its 3 h deadline). Each year starts a NEW repository in its
 OWN bucket (`industrial-lake-<year>` in `lake-<year>`) with the state of the old main; the old one stays 30 days
 read-only, then is deleted. First real one: **1-1-2027** (`industrial-lake` -> `industrial-lake-2027`, `lake` -> `lake-2027`).
-Drilled on the local cluster on 2026-12-09 (times and output in modbus ADR-021, "Ensaio no local").
+Drilled on the local cluster on 2026-12-09 (times and output in modbus ADR-021, "Ensaio no local"). **That drill
+predates the 2026-12 state machine: a fresh rotate→resume→delete-old drill is required before real use.** Offline
+suites do not authorize promotion or rotation; the clean-checkout and pinned-ref requirements in the Modbus rotation
+document must also be reconciled first.
 Every rotation command requires an explicit `--env local|oracle` (or `LAKEFS_ROTATE_ENV`); the script never infers
 "local" from missing Oracle resources. Oracle markers are verified as a cross-check.
+
+**Pause/resume hardening (2026-12).** The pause is a fail-closed state machine. The first `rotate --apply` persists
+a baseline (`$LAKEFS_ROTATE_STATE_DIR`, default `~/.lakefs-rotate-state`, keyed by cluster/context/rotation) BEFORE
+mutating anything: the Argo CD auto-sync state, every write CronJob classified MAIN (initially active) / PRE
+(already `suspend=true`) / ABSENT, and the writer/Airflow replicas. Baseline **v2 stores the full `automated`
+object and restores it verbatim**; v1/bool-only baselines refuse. Retries load the baseline and never reclassify;
+a missing or malformed baseline refuses. During the resume checks (writer, bronze, reconciliation, backup/drill)
+Argo and ALL write CronJobs stay suspended. The `lake-repository` ConfigMap is applied only through a narrow
+per-namespace apply using `git show HEAD:envs/<env>/lake/lake.env`; the working-tree file must be byte-identical
+(`cmp`, including trailing newlines), the values must name NEW/bucket, and Oracle additionally requires
+`promote-oracle == HEAD` (never a root sync).
+
+Before Argo reactivation, every PRE CronJob must have direct `spec.suspend: true` in the applicable tracked
+manifests (`envs/<env>` plus shared `projects`/`platform`, matched by kind/name/namespace). Missing/false fields,
+a `suspend` only inside `jobTemplate.spec`, ambiguous duplicates (the refusal names both paths), unreadable
+manifests, flow-style `metadata`/`spec` in a CronJob document, or a CronJob without a parseable
+`metadata.name` refuse (with the manifest path). `data/lakefs-gc` is **Oracle-only**:
+a local PRE reference to it indicates cluster/inventory drift and refuses; do not invent a local manifest to make
+the proof pass. Convergence and final read-backs catch late Git/Argo resets. Any failure after reactivation calls
+`finalize_rollback`: root/apps/appsets off, writer/Airflow at 0 and every PRESENT CronJob suspended, with read-back;
+a present deployment must read exactly `0`, absent CronJobs are skipped, and any root/deployment/CronJob read-back
+error or real rollback error is CRITICAL and requires manual verification. The baseline is retained for retry.
+`--keep-argo-paused` and dry-run never mutate Argo. **With `--keep-argo-paused`, the Git PRE proof is skipped:
+before any manual Argo reactivation the operator must perform that same proof or leave Argo paused.** Both Airflow
+trigger paths (scheduler AND api-server) are scaled to 0; port-forwards use dynamic ports with endpoint identity
+probes before any credentialed request. The bronze poll validates HTTP status and commit schema: only network/5xx
+errors retry, while 4xx and malformed responses refuse. Every command, including status and dry-run, verifies the
+environment/cluster markers and therefore needs cluster access.
+
+**Retention (2026-12).** `read_only` records `read_only_at` only AFTER the restrictive branch protection is
+verified by a post-PUT read-back (the PUT itself is conditional: `If-Match` with the ETag of the same GET; a 412
+propagates without retry and without metadata). `delete_not_before = read_only_at + 30 days` — never
+`rotation_started_at + 30 days`. The proof is also recorded in the NEW repository (`rotation_read_only_at` /
+`rotation_delete_not_before`, linked to the `rotation_id`), so `--bucket-only` (old already absent) proves the
+window from the new repository alone; an old rotation without this proof refuses `--bucket-only`. Timestamps must
+be timezone-aware; naive or invalid ones refuse. `delete-old` revalidates identity, `default_branch==main`,
+OLD presence/absence, metadata/proof/rotation, resume markers, bucket sharing and consumers after the
+confirmation and immediately before EACH delete. **Design limit:** these re-reads narrow the check-then-act race
+but do NOT replace an atomic lock/CAS on the backend — lakeFS has no conditional DELETE, so the window between
+the last read and the DELETE remains; keep it minimal and do not run other mutations concurrently. Size/`df` output
+parsing is format-sensitive and fails closed: if the human-readable format changes, update and test the parser before
+running a rotation.
+
+**Repository setup (`lakefs-repo.sh`).** The script never POSTs an empty communication-preferences email. If
+`comm_prefs_missing=true`, it refuses before bucket mutation where possible and re-reads `setup_lakefs` after setup,
+refusing again if prefs become required. On a fresh installation with the email subscription enabled, disable the
+subscription first or use a separately reviewed setup with a real email and the SAME vault keys; do not create
+replacement admin credentials in the UI, outside the vault flow.
+
+**API retry policy (2026-12, F1/F2/F19).** Only idempotent **GET** requests retry on 502/503/504 or a network
+error (port-forward hiccup). **POST/PUT/DELETE propagate immediately** — a retried POST could duplicate a
+commit/merge/tag/branch/metadata write, and a retried conditional PUT (`If-Match`) has an AMBIGUOUS outcome when
+the response is lost (the first PUT may have applied). After an ambiguous error the operator must **re-GET and
+investigate, never retry blindly**. A final network error surfaces as `ApiError` (code 0), not a raw exception.
+
+**Baseline ETag pinning (2026-12, F3).** The rotation baseline in OLD records `rotation_protection_etag` — the
+ETag of the GET that read the rules saved in `rotation_previous_protection`. On retry, if the fresh GET ETag
+differs from the baseline ETag, the rotation **refuses before the PUT** and does NOT overwrite the baseline:
+the protection changed since the baseline was recorded (possibly a crashed retry whose PUT applied, or a manual
+change). The operator must investigate the current protection of OLD and recover manually before retrying.
+This is a deliberate fail-closed trade-off: an automatic retry could silently restore stale rules over a
+concurrent change; a manual recovery is slower but never wrong.
 
 **Reminder.** Early December: put "lakeFS rotation, runbook" in the calendar for 1 January and do the December steps.
 
