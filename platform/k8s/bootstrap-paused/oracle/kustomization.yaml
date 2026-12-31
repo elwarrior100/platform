@@ -1,0 +1,37 @@
+# PAUSED bootstrap render (oracle): the same objects envs/oracle/apps would sync (including its targetRevision
+# patches to the oracle branch), but with automated sync REMOVED from every Application and from the ApplicationSet
+# template (strategic-merge null deletes the key; it is a no-op on an object that never had it). Rendered and
+# applied ONLY by scripts/bootstrap-empty-cluster-paused.sh on an EMPTY cluster, so Argo CD registers root's
+# children without syncing anything: no writer, Airflow, Job or CronJob can start before restore-mode pauses the
+# cluster. The root Application itself (envs/oracle/root-app.yaml) is rendered paused at runtime by that script
+# (a file outside this kustomization's root cannot be referenced here), with the same null patch.
+# Do NOT add this directory to any Argo CD application: it exists only for the paused bootstrap render.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../../envs/oracle/apps
+patches:
+  - target:
+      kind: Application
+    patch: |-
+      apiVersion: argoproj.io/v1alpha1
+      kind: Application
+      metadata:
+        name: unused-paired-with-target
+        namespace: argocd
+      spec:
+        syncPolicy:
+          automated: null
+  - target:
+      kind: ApplicationSet
+    patch: |-
+      apiVersion: argoproj.io/v1alpha1
+      kind: ApplicationSet
+      metadata:
+        name: unused-paired-with-target
+        namespace: argocd
+      spec:
+        template:
+          spec:
+            syncPolicy:
+              automated: null
