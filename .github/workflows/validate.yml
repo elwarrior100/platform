@@ -7,7 +7,7 @@ on:
   push:
   pull_request:
   schedule:
-    - cron: "17 6 * * 1"      # Mondays: has Oracle changed the service ranges the egress policies allow?
+    - cron: "17 6 * * 1"      # Mondays: Oracle policies change weekly, so check them weekly; the other checks are fast and run on every push/PR
   workflow_dispatch:
 
 permissions:
