@@ -279,11 +279,17 @@ GC retention (15 days, `scripts/lakefs-repo.sh`) must stay >= the dump lifecycle
 Why: lakeFS keeps every commit's metadata forever and the Sunday GC reads every commit, so one repository grows
 without limit (~1.8 GB of metadata a year, the GC towards its 3 h deadline). Each year starts a NEW repository in its
 OWN bucket (`industrial-lake-<year>` in `lake-<year>`) with the state of the old main; the old one stays 30 days
-read-only, then is deleted. First real one: **1-1-2027** (`industrial-lake` -> `industrial-lake-2027`, `lake` -> `lake-2027`).
+read-only, then is deleted. First real one was initially planned for **1-1-2027** (rescheduled by entry 46) (`industrial-lake` -> `industrial-lake-2027`, `lake` -> `lake-2027`).
 Drilled on the local cluster on 2026-12-09 (times and output in modbus ADR-021, "Ensaio no local"). **That drill
-predates the 2026-12 state machine: a fresh rotate→resume→delete-old drill is required before real use.** Offline
-suites do not authorize promotion or rotation; the clean-checkout and pinned-ref requirements in the Modbus rotation
-document must also be reconciled first.
+predates the 2026-12 state machine: a fresh rotate→resume→delete-old drill is required before real use.** On
+2027-01-01, Stéphane approved the revised sequence (modbus `docs/diario.md`, entry 46): the real rotation is
+postponed until the hardened drill, hosted CI at the final SHA and independent GO. The rotation drill is distinct
+from the ADR-035 promotion assay. The final clean-checkout pinned ref will be fixed only after the documentation
+corrections, drill and CI; `cd2b1fc` is not the operative pin. For `delete-old`, the accepted evidence is the real
+local rotate+resume plus refusal by the 30-day gate, complemented by offline apply coverage with fakes and an
+injectable clock. Offline suites alone do not authorize promotion or rotation; no real apply before the retention
+window is claimed. The first real `delete-old` starts with a dry run and requires separate authorization. See
+`modbus_data_platform/docs/ensaio-rotacao-endurecida.md`.
 Every rotation command requires an explicit `--env local|oracle` (or `LAKEFS_ROTATE_ENV`); the script never infers
 "local" from missing Oracle resources. Oracle markers are verified as a cross-check.
 
@@ -405,10 +411,12 @@ recorded `rotation_new_head`: `./scripts/lakefs-rotate.sh undo-read-only industr
 `./scripts/restore-mode.sh off` (Argo CD re-applies git, still on the old name), then delete the new repository and
 bucket. Once `resume` starts it is recorded in metadata and undo is refused, even if resume later fails: fix forward.
 
-**After 30 days (around 31-1).** `./scripts/lakefs-rotate.sh delete-old industrial-lake --env oracle` (dry run): it refuses before
+**After 30 days from the effective rotation (date rescheduled by entry 46).** The first command is a separately
+authorized dry run: `./scripts/lakefs-rotate.sh delete-old industrial-lake --env oracle`. It refuses before
 `delete_not_before`, if lake.env does not name the repository it was rotated to, without 25 releases and a
 LATEST_STABLE in the new one, without a successful restore drill of the new one in the kept Jobs, or if the
-reconciliation fails. Then `--apply` and type the old name: deletes the lakeFS repository and the bucket `lake`.
+reconciliation fails. Then, only with separate explicit authorization, `--apply` and type the old name: deletes the
+lakeFS repository and the bucket `lake`.
 Bucket absence is verified through the structured S3 API, not trusted from the delete command's exit code. Then
 `./scripts/seaweedfs-lake-reader.sh` (only the current bucket) + `--apply`. The pg dumps shrink (fewer commits).
 If the repository was deleted but bucket removal failed, repeat ONLY the bucket step after the same checks:
