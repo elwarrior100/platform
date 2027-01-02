@@ -1349,7 +1349,7 @@ OUTPUT=$(PATH="$TMP/bin:$PATH" FAKE_LOG="$FAKE_LOG" FAKE_STATE="$FAKE_STATE" FAK
   bash -c 'source "$1"
 secret_to_file data lakefs-auth ADMIN_ACCESS_KEY_ID "$TMP/sec1" && \
 load_secret "$TMP/sec1" MY_VAR && \
-printf "mode=%s value=%s\n" "$(stat -f "%Lp" "$TMP/sec1" 2>/dev/null || stat -c "%a" "$TMP/sec1")" "$MY_VAR"' \
+printf "mode=%s value=%s\n" "$(stat -c "%a" "$TMP/sec1" 2>/dev/null || stat -f "%Lp" "$TMP/sec1")" "$MY_VAR"' \
   "$ROOT/scripts/lakefs-rotate.sh" "$TMP/rotate-lib.sh" 2>&1)
 RC=$?
 set -e
