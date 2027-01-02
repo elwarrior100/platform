@@ -1142,7 +1142,7 @@ echo "ok S17: self-check — no automated=yes event exists in the happy-path log
 fresh_state
 seed_secrets "$REQUIRED_LOCAL"
 cp "$ROOT/scripts/eso-local-key.sh" "$TMP/override/eso-local-key.sh"
-sed -i '' 's/oci-eso-reader/oci-eso-reader-v2/g' "$TMP/override/eso-local-key.sh"
+sed -i.bak 's/oci-eso-reader/oci-eso-reader-v2/g' "$TMP/override/eso-local-key.sh" && rm "$TMP/override/eso-local-key.sh.bak"
 BOOTSTRAP_ESO_LOCAL_KEY_SCRIPT="$TMP/override/eso-local-key.sh" run_boot --environment local --context fake-context --apply
 assert_rc 1
 assert_output "secret zero drift"
@@ -1172,7 +1172,7 @@ echo "ok S23: LOW-5 — a rename of ONLY the fingerprint secretRef is detected (
 fresh_state
 seed_secrets "$REQUIRED_ORACLE"
 cp "$ROOT/envs/oracle/secret-store/cluster-secret-store.yaml" "$TMP/override/store-oracle.yaml"
-sed -i '' 's/InstancePrincipal/UserPrincipal/' "$TMP/override/store-oracle.yaml"
+sed -i.bak 's/InstancePrincipal/UserPrincipal/' "$TMP/override/store-oracle.yaml" && rm "$TMP/override/store-oracle.yaml.bak"
 BOOTSTRAP_SECRET_STORE="$TMP/override/store-oracle.yaml" run_boot --environment oracle --context fake-context --apply
 assert_rc 1
 assert_output "InstancePrincipal"
