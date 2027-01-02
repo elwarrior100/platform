@@ -1573,6 +1573,7 @@ preflight_modbus() {
 
 reconcile_new() {
   local new=$1 dsn_file="$TMP/ingest-dsn" rewritten
+  ( name_ok "$new" ) || return 1   # defense in depth; subshell contains name_ok's exit for reusable callers
   if [ ! -d "$MODBUS_DIR/ingest" ]; then
     echo "REFUSED: no modbus ingest checkout at $MODBUS_DIR; reconciliation of $new is mandatory" >&2
     return 1
@@ -1606,8 +1607,69 @@ PY
     echo "REFUSED: reconciliation of $new failed; do not delete the old repository" >&2
     return 1
   fi
-  # Evidence: the reconciliation must have printed its OK line for THIS repository, not just exited 0.
-  if ! grep -q "^OK " "$TMP/reconcile.out" || ! grep -q "$new" "$TMP/reconcile.out"; then
+  # Evidence: accept only the legacy token line or the complete seven-line real success shape (NFC/LF).
+  if ! python3 - "$TMP/reconcile.out" "$new" <<'PY'
+import ast
+import re
+import sys
+import unicodedata
+path, repository = sys.argv[1:]
+data = open(path, "rb").read()
+if not data.endswith(b"\n"):
+    raise SystemExit(1)
+try:
+    text = data.decode("utf-8")
+except UnicodeDecodeError:
+    raise SystemExit(1)
+if "\r" in text or "\x00" in text or text != unicodedata.normalize("NFC", text):
+    raise SystemExit(1)
+lines = text[:-1].split("\n")
+status = "RECONCILIAÇÃO OK"
+expected = f"OK reconcile {repository}"
+patterns = (
+    r"spool : (?P<total>[0-9]+) amostras · exportadas (?P<exported>[0-9]+) · por atribuir (?P<unassigned>[0-9]+) · lotes (?P<states>.+)",
+    r"lakeFS: (?P<files>[0-9]+) ficheiros · (?P<lines>[0-9]+) linhas · (?P<distinct>[0-9]+) event_id distintos · (?P<window>[0-9]+) na janela do spool",
+    r"  em falta no lakeFS \(exportadas mas ausentes\): (?P<missing>[0-9]+)",
+    r"  a mais no lakeFS, na janela do spool \(presentes sem estarem exportadas\): (?P<extra>[0-9]+)",
+    r"  duplicados no lakeFS: (?P<duplicates>[0-9]+)",
+)
+matches = [re.fullmatch(pattern, line) for pattern, line in zip(patterns, lines[:5])]
+real_form = len(lines) == 7 and all(matches) and lines[5:] == [status, expected]
+if real_form:
+    values = {
+        key: int(value)
+        for match in matches for key, value in match.groupdict().items() if key != "states"
+    }
+    states_text = matches[0].group("states")
+    try:
+        states = ast.literal_eval(states_text)
+    except (ValueError, SyntaxError):
+        real_form = False
+    else:
+        valid_states = (
+            type(states) is dict and repr(states) == states_text
+            and all(
+                key in {"pending", "exported", "rejected", "quarantined"}
+                and type(value) is int and value > 0
+                for key, value in states.items()
+            )
+            and states.get("exported", 0) > 0
+        )
+        real_form = valid_states and (
+            values["total"] >= values["exported"] + values["unassigned"]
+            and values["exported"] > 0
+            and values["files"] > 0
+            and values["lines"] == values["distinct"]
+            and values["distinct"] >= values["exported"]
+            and values["window"] == values["exported"]
+            and values["missing"] == 0
+            and values["extra"] == 0
+            and values["duplicates"] == 0
+        )
+if lines != [expected] and not real_form:
+    raise SystemExit(1)
+PY
+  then
     cat "$TMP/reconcile.out" >&2
     echo "REFUSED: the reconciliation of $new printed no OK evidence naming $new; do not delete the old repository" >&2
     return 1
